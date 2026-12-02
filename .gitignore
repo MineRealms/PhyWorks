@@ -10,3 +10,5 @@ run*/
 *.iml
 hs_err_pid*.log
 replay_pid*.log
+native/**/build/
+native/**/dist/

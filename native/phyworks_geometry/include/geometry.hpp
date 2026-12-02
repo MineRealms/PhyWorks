@@ -1,0 +1,32 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <cstddef>
+#include <vector>
+
+namespace phyworks {
+struct Vec3 { double x, y, z; };
+struct Bounds { Vec3 min, max; };
+struct Ray { Vec3 start, direction; double limit; };
+
+// Immutable local-space geometry. Instances share this data; queries allocate no triangle lists.
+class Geometry {
+public:
+    static Geometry mesh(std::vector<float> vertices, std::vector<int32_t> indices);
+    static Geometry boxes(std::vector<float> bounds);
+    double exit_distance(const Ray& ray) const;
+    size_t primitives() const { return order_.size(); }
+    size_t nodes() const { return nodes_.size(); }
+private:
+    struct Node { Bounds bounds; uint32_t begin, count, left, right; };
+    bool boxes_ = false;
+    std::vector<float> vertices_;
+    std::vector<int32_t> indices_;
+    std::vector<Bounds> bounds_;
+    std::vector<uint32_t> order_;
+    std::vector<Node> nodes_;
+    uint32_t build(uint32_t begin, uint32_t count);
+    double mesh_exit(uint32_t node, const Ray& ray, double best) const;
+    void box_intervals(uint32_t node, const Ray& ray, std::vector<std::array<double, 2>>& intervals) const;
+};
+}
