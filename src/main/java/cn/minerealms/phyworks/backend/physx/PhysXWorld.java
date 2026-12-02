@@ -35,6 +35,7 @@ final class PhysXWorld implements PhysicsWorld {
     private final Map<Long, ShapeOwner> shapes = new HashMap<>();
     private final Map<SurfaceMaterial, PxMaterial> materials = new HashMap<>();
     private final Map<TriangleMeshCollider, PxTriangleMesh> cookedMeshes = new IdentityHashMap<>();
+    private final Map<TriangleMeshCollider, Integer> meshUsers = new IdentityHashMap<>();
     private final Map<TriangleMeshCollider, FrozenGeometry> geometryQueries = new IdentityHashMap<>();
     private final Map<ConvexMeshCollider, PxConvexMesh> cookedConvexes = new IdentityHashMap<>();
     private final Map<ConvexMeshCollider, Integer> convexUsers = new IdentityHashMap<>();
@@ -166,6 +167,7 @@ final class PhysXWorld implements PhysicsWorld {
             }
             if (!scene.addActor(actor)) throw new IllegalStateException("Cannot add actor to scene");
             inScene = true;
+            for (TriangleMeshCollider collider : definition.triangleMeshes()) meshUsers.merge(collider, 1, Integer::sum);
             for (ConvexMeshCollider collider : definition.convexMeshes()) convexUsers.merge(collider, 1, Integer::sum);
             bodies.put(handle.sequence(), new Body(actor, definition.type(), List.copyOf(attached), definition));
             return handle;
@@ -173,6 +175,9 @@ final class PhysXWorld implements PhysicsWorld {
             attached.forEach(shapes::remove);
             if (inScene) scene.removeActor(actor);
             actor.release();
+            for (TriangleMeshCollider collider : definition.triangleMeshes()) {
+                if (!meshUsers.containsKey(collider)) releaseMesh(collider);
+            }
             for (ConvexMeshCollider collider : definition.convexMeshes()) {
                 if (!convexUsers.containsKey(collider)) {
                     PxConvexMesh mesh = cookedConvexes.remove(collider);
@@ -211,6 +216,13 @@ final class PhysXWorld implements PhysicsWorld {
             cookedTriangles += collider.triangleCount();
             return mesh;
         }
+    }
+
+    private void releaseMesh(TriangleMeshCollider collider) {
+        PxTriangleMesh mesh = cookedMeshes.remove(collider);
+        if (mesh != null) { mesh.release(); cookedTriangles -= collider.triangleCount(); }
+        FrozenGeometry query = geometryQueries.remove(collider);
+        if (query != null) query.close();
     }
 
     private PxMaterial material(SurfaceMaterial definition) {
@@ -253,6 +265,11 @@ final class PhysXWorld implements PhysicsWorld {
         Body body = body(handle);
         scene.removeActor(body.actor());
         body.actor().release();
+        for (TriangleMeshCollider collider : body.definition().triangleMeshes()) {
+            int users = meshUsers.getOrDefault(collider, 0);
+            if (users <= 1) { meshUsers.remove(collider); releaseMesh(collider); }
+            else meshUsers.put(collider, users - 1);
+        }
         for (ConvexMeshCollider collider : body.definition().convexMeshes()) {
             int users = convexUsers.getOrDefault(collider, 0);
             if (users <= 1) {
@@ -440,6 +457,7 @@ final class PhysXWorld implements PhysicsWorld {
             shapes.clear();
             cookedMeshes.values().forEach(PxTriangleMesh::release);
             cookedMeshes.clear();
+            meshUsers.clear();
             geometryQueries.values().forEach(FrozenGeometry::close);
             geometryQueries.clear();
             cookedConvexes.values().forEach(PxConvexMesh::release);

@@ -65,7 +65,7 @@ class PhysXWorldTest {
             assertEquals(glass.id(), leftHit.materialId());
             assertEquals(steel.id(), world.raycast(new Vector3(2,2,0), new Vector3(2,-2,0)).orElseThrow().materialId());
             assertEquals(2, world.stats().cookedMeshes());
-            world.addBody(new BodyDefinition(BodyType.STATIC, new Vector3(0,0,10), Rotation.IDENTITY,
+            BodyHandle shared = world.addBody(new BodyDefinition(BodyType.STATIC, new Vector3(0,0,10), Rotation.IDENTITY,
                     List.of(), List.of(left, right), SurfaceMaterial.DEFAULT, 1));
             assertEquals(2, world.stats().cookedMeshes());
             assertEquals(4, world.stats().cookedTriangles());
@@ -75,7 +75,11 @@ class PhysXWorldTest {
             assertEquals(.25, world.state(falling).position().y(), .04);
             assertEquals(0, world.stats().nativeErrors());
             world.removeBody(body);
+            assertEquals(2, world.stats().cookedMeshes());
             assertTrue(world.raycast(new Vector3(-2,2,0), new Vector3(-2,-2,0)).isEmpty());
+            world.removeBody(shared);
+            assertEquals(0, world.stats().cookedMeshes());
+            assertEquals(0, world.stats().cookedTriangles());
         }
         assertThrows(IllegalArgumentException.class, () -> new BodyDefinition(BodyType.DYNAMIC, Vector3.ZERO,
                 Rotation.IDENTITY, List.of(), List.of(left), SurfaceMaterial.DEFAULT, 1));
