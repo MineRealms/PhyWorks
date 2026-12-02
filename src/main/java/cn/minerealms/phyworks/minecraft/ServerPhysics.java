@@ -3,6 +3,7 @@ package cn.minerealms.phyworks.minecraft;
 import cn.minerealms.phyworks.PhyWorks;
 import cn.minerealms.phyworks.api.*;
 import cn.minerealms.phyworks.backend.physx.PhysXBackend;
+import cn.minerealms.phyworks.compat.assimploader.AssimpCollisionBridge;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.fml.ModList;
@@ -21,6 +22,11 @@ public final class ServerPhysics {
 
     public static void start(MinecraftServer activeServer) {
         server = activeServer;
+        cn.minerealms.phyworks.network.PhysicsNetworking.reset();
+        PhyWorks.LOGGER.info("PhyWorks geometry: {}",cn.minerealms.phyworks.geometry.NativeGeometry.status());
+        PhysicsMaterials.start(activeServer);
+        BallisticsData.start(activeServer);
+        cn.minerealms.phyworks.compat.tacz.TaczPhysicsBridge.reset();
         if (ModList.get().isLoaded("physicsmod")) {
             unavailable = "PhysicsMod detected; sharing its PhysX SDK is not yet supported";
             PhyWorks.LOGGER.error("PhyWorks simulation disabled: {}", unavailable);
@@ -50,6 +56,17 @@ public final class ServerPhysics {
     }
 
     static void tick(ServerLevel level) {
+        if (!available() || FAILED.containsKey(level)) return;
+        if (ModList.get().isLoaded("assimploader")) {
+            try { AssimpCollisionBridge.tick(level); }
+            catch (RuntimeException | LinkageError e) {
+                PhyWorks.LOGGER.error("AssimpLoader collision bridge failed in {}", level.dimension().location(), e);
+                if (Boolean.getBoolean("phyworks.assimpBridgeSmoke")) {
+                    PhyWorks.LOGGER.error("PHYWORKS_ASSIMP_BRIDGE_FAIL", e);
+                    level.getServer().halt(false);
+                }
+            }
+        }
         PhysicsWorld world = WORLDS.get(level);
         if (world == null) return;
         try {
@@ -66,6 +83,7 @@ public final class ServerPhysics {
     }
 
     static void unload(ServerLevel level) {
+        if (ModList.get().isLoaded("assimploader")) AssimpCollisionBridge.unload(level);
         PhysicsWorld world = WORLDS.remove(level);
         if (world != null) {
             try { DebugDemo.clear(level, world); }
@@ -82,6 +100,10 @@ public final class ServerPhysics {
             }
         } finally {
             FAILED.clear();
+            if (ModList.get().isLoaded("assimploader")) AssimpCollisionBridge.stop();
+            PhysicsMaterials.stop();
+            BallisticsData.stop();
+            ImpactEffects.clear();
             debug = false;
             server = null;
             unavailable = "Server has stopped";
@@ -94,8 +116,16 @@ public final class ServerPhysics {
         }
     }
 
-    static String status() { return unavailable == null ? "PhysX 5.2.1 ready; scenes=" + WORLDS.size() : unavailable; }
-    static boolean available() { return unavailable == null; }
+    public static String status() { return (unavailable == null ? "PhysX 5.2.1 ready; scenes=" + WORLDS.size() : unavailable)
+            + "; geometry="+cn.minerealms.phyworks.geometry.NativeGeometry.status(); }
+    public static boolean available() { return unavailable == null; }
+    public static PhysicsWorld existingWorld(ServerLevel level) { checkThread(level); return WORLDS.get(level); }
+    static String models(ServerLevel level) {
+        return ModList.get().isLoaded("assimploader") ? AssimpCollisionBridge.status(level) : "AssimpLoader is not installed";
+    }
+    static String source(ServerLevel level, BodyHandle handle) {
+        return ModList.get().isLoaded("assimploader") ? AssimpCollisionBridge.source(level, handle) : "unmanaged";
+    }
     static void debug(boolean enabled) { debug = enabled; }
 
     private ServerPhysics() { }

@@ -15,6 +15,10 @@ final class PhysicsCommands {
     static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("phyworks").requires(source -> source.hasPermission(2))
                 .then(Commands.literal("status").executes(context -> run(context.getSource(), () -> ServerPhysics.status())))
+                .then(Commands.literal("models").executes(context -> run(context.getSource(), () ->
+                        ServerPhysics.models(context.getSource().getLevel()))))
+                .then(Commands.literal("ballistics").executes(context -> run(context.getSource(), () ->
+                        cn.minerealms.phyworks.compat.tacz.TaczPhysicsBridge.status())))
                 .then(Commands.literal("test").executes(context -> run(context.getSource(), () -> {
                     if (!ServerPhysics.available()) throw new IllegalStateException(ServerPhysics.status());
                     var result = NativeSmoke.run();
@@ -43,8 +47,9 @@ final class PhysicsCommands {
                     var end = eye.add(player.getLookAngle().scale(16));
                     return ServerPhysics.world(player.serverLevel()).raycast(new Vector3(eye.x, eye.y, eye.z),
                                     new Vector3(end.x, end.y, end.z))
-                            .map(hit -> String.format(Locale.ROOT, "Hit body=%d part=%s material=%s distance=%.3fm",
-                                    hit.body().sequence(), hit.part(), hit.materialId(), hit.distance())).orElse("No physics hit");
+                            .map(hit -> String.format(Locale.ROOT, "Hit body=%d source=%s part=%s material=%s hardness=%.1fMPa distance=%.3fm",
+                                    hit.body().sequence(), ServerPhysics.source(player.serverLevel(), hit.body()),
+                                    hit.part(), hit.materialId(), hit.material().hardnessMPa(), hit.distance())).orElse("No physics hit");
                 }))));
     }
 

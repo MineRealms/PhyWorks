@@ -11,6 +11,9 @@ stonecutter.parameters {
         replacements {
             string(neo) { replace('net.minecraftforge.eventbus.api.', 'net.neoforged.bus.api.') }
             string(neo) { replace('net.minecraftforge.fml.', 'net.neoforged.fml.') }
+            string(neo) { replace('net.minecraftforge.api.distmarker.', 'net.neoforged.api.distmarker.') }
+            string(neo) { replace('Mod.EventBusSubscriber.Bus.MOD', 'net.neoforged.fml.common.EventBusSubscriber.Bus.MOD') }
+            string(neo) { replace('Mod.EventBusSubscriber', 'net.neoforged.fml.common.EventBusSubscriber') }
             string(neo) { replace('net.minecraftforge.common.MinecraftForge', 'net.neoforged.neoforge.common.NeoForge') }
             string(neo) { replace('net.minecraftforge.', 'net.neoforged.neoforge.') }
             string(neo) { replace('MinecraftForge', 'NeoForge') }

@@ -65,3 +65,16 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
 OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Manifold
+
+The optional PhyWorks geometry native statically links Manifold 3.5.4,
+commit ce50d78021d64507f89e8c9fc2c2e51018117857 from
+https://github.com/elalish/manifold. Copyright The Manifold Authors.
+Manifold is distributed under Apache License 2.0. Its full license is included
+at META-INF/licenses/Manifold-LICENSE.txt in the mod JAR and at
+native/licenses/Manifold-LICENSE.txt in the source tree.
+
+The pinned source includes its adapted public-domain linalg library by Sterling
+Orsten (https://github.com/sgorsten/linalg), with contributions acknowledged by
+the upstream header. No Manifold source is modified by PhyWorks.

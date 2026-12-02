@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "cn.minerealms.phyworks.mixin",
+  "plugin": "cn.minerealms.phyworks.mixin.PhyWorksMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": ["TaczBulletMixin"],
+  "injectors": {"defaultRequire": 1}
+}

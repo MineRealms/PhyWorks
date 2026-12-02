@@ -5,6 +5,11 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148' apply false
 }
 
+abstract class AssimpBuildLock implements org.gradle.api.services.BuildService<org.gradle.api.services.BuildServiceParameters.None> { }
+def assimpBuildLock = gradle.sharedServices.registerIfAbsent('phyworksAssimpBuild', AssimpBuildLock) {
+    maxParallelUsages = 1
+}
+
 def forge = mod_loader == 'forge'
 apply plugin: forge ? 'net.neoforged.moddev.legacyforge' : 'net.neoforged.moddev'
 
@@ -13,13 +18,63 @@ if (project.hasProperty('serverSmoke') && (!project.hasProperty('serverGameDir')
         || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
     throw new GradleException('serverSmoke requires serverGameDir under this project/run-smoke/')
 }
+if (project.hasProperty('serverAssimpSmoke') && (!project.hasProperty('withAssimpLoader') || !project.hasProperty('serverGameDir')
+        || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
+    throw new GradleException('serverAssimpSmoke requires -PwithAssimpLoader and serverGameDir under this project/run-smoke/')
+}
+if (project.hasProperty('serverTaczSmoke') && (!project.hasProperty('withTacz') || !project.hasProperty('serverGameDir')
+        || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
+    throw new GradleException('serverTaczSmoke requires withTacz and a directory under run-smoke/')
+}
 
 version = mod_version
 group = maven_group
 base { archivesName = "${mod_id}-${minecraft_version}" }
 java.toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger())
 
+// Compile against official names; the Forge release artifact uses SRG names.
+def assimpNode = "${minecraft_version}-${mod_loader}"
+def assimpDirectory = rootProject.file(project.findProperty('assimpLoaderDir') ?: '../AssimpLoader')
+def assimpBuild = new File(assimpDirectory, "versions/${assimpNode}/build")
+def withAssimp = project.hasProperty('withAssimpLoader')
+def configuredAssimpJar = project.findProperty('assimpLoaderJar')
+def assimpJar
+def showcaseJar
+if (configuredAssimpJar != null) {
+    assimpJar = files(rootProject.file(configuredAssimpJar))
+} else {
+    def prepareAssimp = tasks.register('prepareAssimpLoader', Exec) {
+        workingDir assimpDirectory
+        usesService assimpBuildLock
+        def command = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+                ? ['cmd', '/d', '/c', 'gradlew.bat'] : ['./gradlew']
+        command += [":${assimpNode}:classes", ":${assimpNode}:showcaseClasses", '--console=plain']
+        if (gradle.startParameter.offline) command += '--offline'
+        commandLine command
+        inputs.files(fileTree(assimpDirectory) { include 'src/**', '*.gradle', 'gradle.properties', 'versions/*/gradle.properties' })
+        outputs.dirs(new File(assimpBuild, 'classes/java/main'), new File(assimpBuild, 'resources/main'),
+                new File(assimpBuild, 'classes/java/showcase'), new File(assimpBuild, 'resources/showcase'))
+    }
+    def devJar = tasks.register('assimpLoaderDevJar', Jar) {
+        dependsOn prepareAssimp
+        from new File(assimpBuild, 'classes/java/main')
+        from new File(assimpBuild, 'resources/main')
+        archiveFileName = "assimploader-${assimpNode}-dev.jar"
+        destinationDirectory = layout.buildDirectory.dir('compat')
+    }
+    def demoJar = tasks.register('assimpShowcaseDevJar', Jar) {
+        dependsOn prepareAssimp
+        from new File(assimpBuild, 'classes/java/showcase')
+        from new File(assimpBuild, 'resources/showcase')
+        archiveFileName = "assimpshowcase-${assimpNode}-dev.jar"
+        destinationDirectory = layout.buildDirectory.dir('compat')
+    }
+    assimpJar = files(devJar)
+    showcaseJar = files(demoJar)
+}
+
 if (forge) {
+    mixin { config 'mixins.phyworks.json' }
     legacyForge {
         enable {
             forgeVersion = "${minecraft_version}-${forge_version}"
@@ -30,6 +85,8 @@ if (forge) {
             server {
                 server(); gameDirectory = serverDirectory; programArgument '--nogui'
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+                if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
+                if (project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.taczSmoke', 'true'
             }
         }
         mods { phyworks { sourceSet sourceSets.main } }
@@ -43,6 +100,8 @@ if (forge) {
             server {
                 server(); gameDirectory = serverDirectory; programArgument '--nogui'
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+                if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
+                if (project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.taczSmoke', 'true'
             }
         }
         mods { phyworks { sourceSet sourceSets.main } }
@@ -53,6 +112,7 @@ if (forge) {
 repositories {
     mavenCentral()
     maven { url = 'https://maven.neoforged.net/releases' }
+    maven { url = 'https://api.modrinth.com/maven' }
 }
 
 configurations {
@@ -64,6 +124,30 @@ configurations {
 }
 
 dependencies {
+    if (forge) annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    if (project.hasProperty('withTacz')) {
+        def tacz = "maven.modrinth:SzzJttH8:${project.findProperty('taczVersion') ?: (forge ? '4yAbMXbz' : 'tJiZL0He')}"
+        if (forge) modRuntimeOnly(tacz) { transitive = false }
+        else runtimeOnly(tacz) { transitive = false }
+    }
+    compileOnly assimpJar
+    if (withAssimp) {
+        implementation assimpJar
+        if (showcaseJar != null) {
+            runtimeOnly showcaseJar
+        }
+        def lwjglVersion = forge ? '3.3.1' : '3.3.3'
+        additionalRuntimeClasspath "org.lwjgl:lwjgl-assimp:${lwjglVersion}"
+        runtimeOnly "org.lwjgl:lwjgl-assimp:${lwjglVersion}"
+        for (component in ['lwjgl', 'lwjgl-assimp']) {
+            additionalRuntimeClasspath "org.lwjgl:${component}:${lwjglVersion}:natives-windows"
+            runtimeOnly "org.lwjgl:${component}:${lwjglVersion}:natives-windows"
+        }
+        runtimeOnly 'com.github.stephengold:jbullet:1.0.3'
+        additionalRuntimeClasspath 'com.github.stephengold:jbullet:1.0.3'
+        runtimeOnly 'javax.vecmath:vecmath:1.5.2'
+        additionalRuntimeClasspath 'javax.vecmath:vecmath:1.5.2'
+    }
     jarJar(api("de.fabmax:physx-jni:${physx_version}") { transitive = false }) {
         version { strictly "[${physx_version}]"; prefer physx_version }
     }
@@ -75,6 +159,9 @@ dependencies {
         additionalRuntimeClasspath(nativeCoordinate) { transitive = false }
     }
     testImplementation platform("org.junit:junit-bom:${junit_version}")
+    testImplementation assimpJar
+    testRuntimeOnly "org.lwjgl:lwjgl-assimp:${forge ? '3.3.1' : '3.3.3'}"
+    testRuntimeOnly "org.lwjgl:lwjgl-assimp:${forge ? '3.3.1' : '3.3.3'}:natives-windows"
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -89,14 +176,17 @@ if (forge) metadata.forge_version_range = forge_version_range
 else metadata.neo_version_range = neo_version_range
 
 tasks.named('processResources', ProcessResources) {
+    from(rootProject.file('native/phyworks_geometry/dist')) { include 'natives/**' }
     inputs.properties metadata
     filesMatching(['META-INF/mods.toml', 'META-INF/neoforge.mods.toml', 'pack.mcmeta']) { expand metadata }
 }
 
 tasks.named('jar', Jar) {
+    if (forge) manifest { attributes 'MixinConfigs': 'mixins.phyworks.json' }
     archiveClassifier = mod_loader
     from(rootProject.file('LICENSE')) { into 'META-INF' }
     from(rootProject.file('docs/THIRD_PARTY_NOTICES.md')) { into 'META-INF' }
+    from(rootProject.file('native/licenses')) { into 'META-INF/licenses' }
     from({ configurations.physxNatives.collect { zipTree(it).matching { include 'de/fabmax/physxjni/**' } } })
     duplicatesStrategy = DuplicatesStrategy.FAIL
 }
@@ -106,15 +196,22 @@ tasks.withType(Test).configureEach {
     useJUnitPlatform()
     maxParallelForks = 1
     testLogging { events 'failed', 'skipped'; exceptionFormat = 'full' }
+    if(project.hasProperty('javaGeometry')) systemProperty 'phyworks.geometry.java', 'true'
 }
 
 tasks.named('runServer') {
-    if (project.hasProperty('serverSmoke')) {
+    if (project.hasProperty('serverSmoke') || project.hasProperty('serverAssimpSmoke') || project.hasProperty('serverTaczSmoke')) {
         doLast {
             def log = new File(serverDirectory, 'logs/latest.log').getText('UTF-8')
-            if (!log.contains('PHYWORKS_SMOKE_PASS') || !log.contains('PHYWORKS_SERVER_TICK_PASS')
-                    || log.contains('PHYWORKS_SMOKE_FAIL')) {
+            if (project.hasProperty('serverTaczSmoke') && (!log.contains('PHYWORKS_TACZ_PASS') || log.contains('PHYWORKS_TACZ_FAIL')))
+                throw new GradleException('PhyWorks TaCZ smoke failed; inspect ' + serverDirectory + '/logs/latest.log')
+            if (project.hasProperty('serverSmoke') && (!log.contains('PHYWORKS_SMOKE_PASS') || !log.contains('PHYWORKS_SERVER_TICK_PASS')
+                    || log.contains('PHYWORKS_SMOKE_FAIL'))) {
                 throw new GradleException('PhyWorks server smoke failed; inspect ' + serverDirectory + '/logs/latest.log')
+            }
+            if (project.hasProperty('serverAssimpSmoke') && (!log.contains('PHYWORKS_ASSIMP_BRIDGE_PASS')
+                    || log.contains('PHYWORKS_ASSIMP_BRIDGE_FAIL'))) {
+                throw new GradleException('PhyWorks Assimp bridge smoke failed; inspect ' + serverDirectory + '/logs/latest.log')
             }
         }
     }

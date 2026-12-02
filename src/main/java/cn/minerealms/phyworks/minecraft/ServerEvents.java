@@ -17,6 +17,19 @@ public final class ServerEvents {
         smokeLevel = null;
         smokeTicks = 0;
         ServerPhysics.start(event.getServer());
+        if(Boolean.getBoolean("phyworks.taczSmoke")) {
+            try {
+                if(!net.minecraftforge.fml.ModList.get().isLoaded("tacz"))throw new IllegalStateException("TaCZ missing");
+                cn.minerealms.phyworks.compat.tacz.TaczSmoke.run(event.getServer().overworld());
+            }catch(Exception|LinkageError error){PhyWorks.LOGGER.error("PHYWORKS_TACZ_FAIL",error);}
+            event.getServer().halt(false);
+        }
+        if (Boolean.getBoolean("phyworks.assimpBridgeSmoke") && (!ServerPhysics.available()
+                || !net.minecraftforge.fml.ModList.get().isLoaded("assimploader")
+                || !net.minecraftforge.fml.ModList.get().isLoaded("assimpshowcase"))) {
+            PhyWorks.LOGGER.error("PHYWORKS_ASSIMP_BRIDGE_FAIL Missing physics backend or AssimpLoader/Showcase");
+            event.getServer().halt(false);
+        }
         if (Boolean.getBoolean("phyworks.serverSmoke")) {
             try {
                 if (!ServerPhysics.available()) throw new IllegalStateException(ServerPhysics.status());
