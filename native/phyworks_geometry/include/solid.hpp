@@ -20,6 +20,7 @@ public:
     std::pair<manifold::Manifold, manifold::Manifold> split_by_plane(Vec3 normal, double offset) const;
     MeshData export_mesh() const;
     double volume() const;
+    manifold::Manifold copy() const;
 
 private:
     mutable std::mutex mutex_;

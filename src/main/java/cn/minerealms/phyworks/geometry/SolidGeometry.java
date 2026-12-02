@@ -38,6 +38,12 @@ public final class SolidGeometry implements AutoCloseable {
         return NativeGeometry.solidVolume(handle);
     }
 
+    /** Cheap native copy-on-write candidate for a damage transaction; this solid remains unchanged. */
+    public synchronized SolidGeometry copy() {
+        checkOpen();
+        return new SolidGeometry(NativeGeometry.copySolid(handle));
+    }
+
     /** Radii are in metres. Entry/exit point order defines the cone's orientation. */
     public synchronized double cutTunnel(Vector3 entry, Vector3 exit, double entryRadiusM, double exitRadiusM, int segments) {
         checkOpen();

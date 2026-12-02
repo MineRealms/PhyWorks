@@ -15,6 +15,14 @@ int main() {
     require(std::abs(mesh.exit_distance({{.001,.2,.2},{1,0,0},4})-1.999)<1e-6);
     require(std::abs(mesh.exit_distance({{1.999,.2,.2},{-1,0,0},4})-1.999)<1e-6);
     require(std::isinf(mesh.exit_distance({{.001,2,2},{1,0,0},4})));
+    auto projected = mesh.project({.1,.2,.3},{-1,0,0});
+    require(projected.triangle == 0 && std::abs(projected.distance_squared-.01)<1e-10);
+    require(std::abs(projected.weights[0]-.5)<1e-10 && std::abs(projected.weights[1]-.3)<1e-10);
+    auto vertex_projection = mesh.project({-.1,-1,-1},{0,0,0});
+    require(vertex_projection.triangle == 0 && std::abs(vertex_projection.weights[0]-1)<1e-10);
+    auto seam = phyworks::Geometry::mesh({0,0,0, 1,0,0, 0,1,0}, {0,1,2,0,2,1});
+    require(seam.project({.2,.2,0},{0,0,1}).triangle == 0);
+    require(seam.project({.2,.2,0},{0,0,-1}).triangle == 1);
     bool rejected=false;try{phyworks::Geometry::mesh({0,0,0,1,0,0,0,1,0},{0,1,99});}catch(const std::invalid_argument&){rejected=true;}require(rejected);
     std::cout<<"PHYWORKS_GEOMETRY_PASS union, gap, BVH mesh exits, reverse rays, invalid input\n";
     auto cube=manifold::Manifold::Cube({1,1,1},true);

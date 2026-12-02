@@ -31,6 +31,38 @@ bool interval(const Bounds& bounds, const Ray& ray, double& low, double& high) {
     return high>=0;
 }
 bool finite(Vec3 v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); }
+double bounds_distance(const Bounds& bounds, Vec3 point) {
+    double result = 0;
+    for (int i = 0; i < 3; ++i) {
+        double value = axis(point, i);
+        double delta = value - std::clamp(value, axis(bounds.min, i), axis(bounds.max, i));
+        result += delta * delta;
+    }
+    return result;
+}
+
+// Closest point on a non-degenerate triangle, expressed in barycentric coordinates.
+std::array<double, 3> closest(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
+    Vec3 ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+    double d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return {1, 0, 0};
+    Vec3 bp = sub(p, b);
+    double d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return {0, 1, 0};
+    double vc = d1*d4 - d3*d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) { double v = d1/(d1-d3); return {1-v, v, 0}; }
+    Vec3 cp = sub(p, c);
+    double d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return {0, 0, 1};
+    double vb = d5*d2 - d1*d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { double w = d2/(d2-d6); return {1-w, 0, w}; }
+    double va = d3*d6 - d5*d4;
+    if (va <= 0 && d4-d3 >= 0 && d5-d6 >= 0) {
+        double w = (d4-d3)/((d4-d3)+(d5-d6)); return {0, 1-w, w};
+    }
+    double inverse = 1/(va+vb+vc), v = vb*inverse, w = vc*inverse;
+    return {1-v-w, v, w};
+}
 }
 
 Geometry Geometry::mesh(std::vector<float> vertices, std::vector<int32_t> indices) {
@@ -121,5 +153,49 @@ double Geometry::exit_distance(const Ray& ray) const {
     double end=intervals[0][1];
     for(size_t i=1;i<intervals.size()&&intervals[i][0]<=end+epsilon;++i)end=std::max(end,intervals[i][1]);
     return end<ray.limit-epsilon&&end>epsilon?end:std::numeric_limits<double>::infinity();
+}
+
+void Geometry::nearest(uint32_t node_index, Vec3 point, Vec3 normal, Projection& best, double& alignment) const {
+    const Node& node = nodes_[node_index];
+    constexpr double tie = 1e-14;
+    if (bounds_distance(node.bounds, point) > best.distance_squared + tie) return;
+    if (!node.count) {
+        uint32_t first = node.left, second = node.right;
+        if (bounds_distance(nodes_[first].bounds, point) > bounds_distance(nodes_[second].bounds, point))
+            std::swap(first, second);
+        nearest(first, point, normal, best, alignment);
+        nearest(second, point, normal, best, alignment);
+        return;
+    }
+    for (uint32_t i = node.begin; i < node.begin + node.count; ++i) {
+        int32_t triangle = static_cast<int32_t>(order_[i]);
+        auto vertex = [&](int corner) { size_t p = static_cast<size_t>(indices_[triangle*3+corner])*3;
+            return Vec3{vertices_[p], vertices_[p+1], vertices_[p+2]}; };
+        Vec3 a = vertex(0), b = vertex(1), c = vertex(2), n = cross(sub(b, a), sub(c, a));
+        double norm = dot(n, n);
+        if (norm < 1e-28) continue;
+        auto w = closest(point, a, b, c);
+        Vec3 delta{a.x*w[0]+b.x*w[1]+c.x*w[2]-point.x,
+                   a.y*w[0]+b.y*w[1]+c.y*w[2]-point.y,
+                   a.z*w[0]+b.z*w[1]+c.z*w[2]-point.z};
+        double distance = dot(delta, delta), facing = dot(n, normal)/std::sqrt(norm);
+        bool equal = std::abs(distance-best.distance_squared) <= tie;
+        if (distance < best.distance_squared-tie || (equal && (facing > alignment+1e-10
+                || (std::abs(facing-alignment) <= 1e-10 && triangle < best.triangle)))) {
+            best = {triangle, distance, w}; alignment = facing;
+        }
+    }
+}
+
+Projection Geometry::project(Vec3 point, Vec3 preferred_normal) const {
+    if (boxes_ || !finite(point) || !finite(preferred_normal)
+            || std::max({std::abs(point.x), std::abs(point.y), std::abs(point.z)}) > 1000000
+            || dot(preferred_normal, preferred_normal) > 1.00001)
+        throw std::invalid_argument("Invalid surface projection query");
+    Projection result; result.distance_squared = std::numeric_limits<double>::infinity();
+    double alignment = -2;
+    nearest(0, point, preferred_normal, result, alignment);
+    if (result.triangle < 0) throw std::invalid_argument("Source has no non-degenerate surface triangle");
+    return result;
 }
 }

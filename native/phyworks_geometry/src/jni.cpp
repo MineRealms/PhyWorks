@@ -55,7 +55,7 @@ jfloatArray packed(JNIEnv* env,const phyworks::MeshData& mesh) {
 }
 }
 extern "C" {
-JNIEXPORT jint JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_abi(JNIEnv*,jclass) {return 2;}
+JNIEXPORT jint JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_abi(JNIEnv*,jclass) {return 3;}
 JNIEXPORT jlong JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_createMesh(JNIEnv* env,jclass,jfloatArray vertices,jintArray indices) {
     return create(env,[&]{
         auto values=floats(env,vertices,6000000);
@@ -70,6 +70,27 @@ JNIEXPORT jlong JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_crea
 }
 JNIEXPORT void JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_destroy(JNIEnv*,jclass,jlong handle) {
     std::lock_guard<std::mutex> lock(mutex);objects.erase(handle);
+}
+JNIEXPORT void JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_project(JNIEnv* env,jclass,jlong handle,jdoubleArray points,jdoubleArray output) {
+    try {
+        if (!points || !output) throw std::invalid_argument("Missing projection arrays");
+        jsize count = env->GetArrayLength(points);
+        if (count%6 || count > 8192*6 || env->GetArrayLength(output) != count/6*5)
+            throw std::invalid_argument("Invalid projection batch");
+        std::shared_ptr<const phyworks::Geometry> geometry;
+        { std::lock_guard<std::mutex> lock(mutex); auto found = objects.find(handle);
+            if (found == objects.end()) throw std::invalid_argument("Geometry handle is closed"); geometry = found->second; }
+        std::vector<double> input(count), result(count/6*5);
+        env->GetDoubleArrayRegion(points, 0, count, input.data());
+        for (jsize i = 0; i < count/6; ++i) {
+            const double* p = &input[i*6];
+            auto projected = geometry->project({p[0],p[1],p[2]}, {p[3],p[4],p[5]});
+            result[i*5] = projected.triangle; result[i*5+1] = projected.distance_squared;
+            for (int j = 0; j < 3; ++j) result[i*5+2+j] = projected.weights[j];
+        }
+        env->SetDoubleArrayRegion(output, 0, static_cast<jsize>(result.size()), result.data());
+    } catch (const std::invalid_argument& e) { failure(env,"java/lang/IllegalArgumentException",e.what()); }
+    catch (const std::exception& e) { failure(env,"java/lang/IllegalStateException",e.what()); }
 }
 JNIEXPORT void JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_query(JNIEnv* env,jclass,jlong handle,jdoubleArray rays,jdoubleArray output) {
     try {
@@ -114,6 +135,17 @@ JNIEXPORT jdouble JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_so
     try{return solid(handle)->volume();}
     catch(const std::invalid_argument& e){failure(env,"java/lang/IllegalArgumentException",e.what());}
     catch(const std::exception& e){failure(env,"java/lang/IllegalStateException",e.what());}
+    return 0;
+}
+JNIEXPORT jlong JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_copySolid(JNIEnv* env,jclass,jlong handle) {
+    try {
+        auto copied = std::make_shared<phyworks::Solid>(solid(handle)->copy());
+        std::lock_guard<std::mutex> lock(mutex);
+        if (next_solid <= 0 || next_solid == std::numeric_limits<jlong>::max() || solids.size() >= 4096)
+            throw std::runtime_error("Solid handle budget reached");
+        jlong result = next_solid++; solids.emplace(result, std::move(copied)); return result;
+    } catch (const std::invalid_argument& e) { failure(env,"java/lang/IllegalArgumentException",e.what()); }
+    catch (const std::exception& e) { failure(env,"java/lang/IllegalStateException",e.what()); }
     return 0;
 }
 JNIEXPORT jfloatArray JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_exportSolid(JNIEnv* env,jclass,jlong handle) {

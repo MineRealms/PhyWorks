@@ -168,4 +168,9 @@ double Solid::volume() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return shape_.Volume();
 }
+
+manifold::Manifold Solid::copy() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return shape_;
+}
 }
