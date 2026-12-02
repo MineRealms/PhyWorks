@@ -2,7 +2,12 @@
 
 Research date: 2026-12-02
 
-Implementation update (2026-12-03): the standalone PhysX foundation is implemented and has passed Windows native tests and development dedicated-server checks on both Minecraft targets. See ../README.md for implemented scope and remaining work; this design report describes later capabilities too.
+Implementation update (2026-12-03): PhysX bodies, Assimp CUBE/MESH integration,
+material/ballistic configuration and the optional TaCZ adapter are implemented.
+Actual bullet tests cover stop, ricochet and same-tick multilayer penetration on
+both targets. An owned C++ BVH/CSG module and dynamic convex fragment API are
+component-tested. Runtime topology, structural destruction and full replication
+are unfinished. See [current scope](../README.md) and [acceptance checklist](mesh-destruction.md).
 
 Follow-up: prioritize a PhysX + upstream physx-jni integration spike. The local Loader declares physx-jni 2.2.2; the Windows PhysX DLL file/product metadata says 5.2.1.0, although the bundled NOTICE says PhysX 5.1. Use matched, traceable upstream bindings and natives. This supersedes the original Jolt-first preference below; it is not a measured performance comparison. See research-report.zh-CN.md for the current plan.
 
@@ -38,7 +43,7 @@ RigWorks already reads Unity package archives and resolves nested prefab operati
 
 ## Engine Choice
 
-### Recommended: Jolt Physics
+### Original Comparison: Jolt Physics
 
 Jolt is a C++ game and VR physics library with rigid bodies, compound and mesh shapes, continuous collision detection, constraints, character bodies, deterministic-simulation options, and soft bodies. Its design supports multithreaded simulation and background preparation/batched insertion of many bodies. It is MIT licensed. Those features fit a native server simulation and the occasional batch of fracture bodies without binding the PhyWorks API to a single mod integration. [Jolt repository and features](https://github.com/jrouwe/JoltPhysics), [Jolt architecture](https://github.com/jrouwe/JoltPhysics/blob/master/Docs/Architecture.md), [Jolt license](https://github.com/jrouwe/JoltPhysics/blob/master/LICENSE).
 

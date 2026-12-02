@@ -5,6 +5,37 @@ Dates: 2026-12-02 to 2026-12-03, Asia/Shanghai.
 
 ## Passed
 
+### Current Extension Checks
+
+Both targets now pass 21 JUnit tests with 0 failures, 0 errors and 0 skipped
+cases. This includes native static meshes/material identity/cache sharing,
+dynamic convex fragment contact and sleeping, off-center angular impulse,
+material box exits, owned C++ solid JNI, packet codecs and glTF roundtrip.
+`buildAndCollect` and release-native checks pass on both targets.
+
+The actual TaCZ server test passes on Forge 1.20.1 and NeoForge 1.21.1:
+
+```text
+PHYWORKS_TACZ_PASS realBulletTick STOP/PENETRATE/RICOCHET, remaining-time multilayer continuation, no double charge
+TACZ impacts=5, stopped=1, penetrated=3, ricochet=1
+```
+
+This checks transformed TaCZ classes, material energy loss and two ordered
+wood/steel contacts in one tick. The adapter is injected after TaCZ's cancelable
+event; explicit cancellation and damage to an intervening living entity have not
+been exercised by this harness. It has no connected client.
+The Assimp dedicated-server check verifies MESH and CUBE together, glass/steel
+submesh rays, two instances sharing cooked data and complete instance removal.
+
+CMake/CTest passes for the owned C++ ABI 2. The native solid test checks a tapered
+through hole, a closed-mesh roundtrip, unchanged neighboring material,
+volume-conserving plane splits, rejected invalid operations and accumulated cuts.
+A small Release sample of 32 cuts took 177,379 microseconds with 2188 final
+triangles. This is not a server/client benchmark, and topology operations are not
+yet scheduled into gameplay jobs.
+
+### Foundation Baseline
+
 | Check | Forge 1.20.1 / 47.1.3 | NeoForge 1.21.1 / 21.1.259 |
 |---|---|---|
 | buildAndCollect | Pass | Pass |
@@ -47,14 +78,20 @@ and client tracking are not established by that check.
 Generated logs, test worlds, build outputs, and downloaded reference sources
 are ignored by Git. Reproduction commands and required test-directory setup
 are documented in README.md.
+Each smoke mode overwrites latest.log; previous runs are retained in the rotated
+logs. A later Assimp smoke log therefore need not contain the earlier TaCZ marker.
 
 ## Not Yet Verified or Implemented
 
 - Graphical client, Iris/Oculus, connected multiplayer, production FML JAR loading.
 - Linux/macOS runtime. Their native artifacts are packaged only.
 - PhysicsMod shared-SDK coexistence. Its presence currently disables the scene.
-- AssimpLoader/Showcase and RigWorks integration, player collision, production
-  terrain updates, JSON/KubeJS profiles, persistent bodies, TACZ, penetration,
-  fracture assets and destruction synchronization.
+- RigWorks physics-component import, moving-body player collision, production
+  terrain updates, structural fracture, persistent damage/fragments, runtime
+  mesh replacement/texture transfer and full destruction synchronization.
+- LookDev GUI export and KubeJS script execution in an interactive game. Their
+  shared Java/configuration/geometry paths compile and have component tests.
+- Shader-enhanced dust/flash, Iris/Oculus visuals and sustained shooting/debris
+  performance. Current impact effects use bounded vanilla particles only.
 
 These are functional checks of a small scene, not throughput or FPS benchmarks.

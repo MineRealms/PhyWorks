@@ -1,15 +1,20 @@
 # PhyWorks
 
-独立的 Minecraft 原生物理基础设施。当前版本 0.1.0 完成 PhysX 接入阶段，目标为 Forge 1.20.1 / NeoForge 1.21.1，使用 Stonecutter 共享源码。
+独立的 Minecraft 原生物理基础设施，目标为 Forge 1.20.1 / NeoForge 1.21.1，使用 Stonecutter 共享源码。当前 0.1.0 为开发版本，完整网格破坏验收目标见 [Mesh 破坏清单](docs/mesh-destruction.md)。
 
 ## 当前可用
 
 - PhysX 5.2.1 / physx-jni 2.2.2，CPU 解算；发布包自带配套 native。
-- 与 Minecraft 无关的 Java API：静态、运动学、动态刚体，多个局部 Box 组成的复合碰撞体，接触材质，质量与惯性，冲量，姿态与最近射线命中。
+- 与 Minecraft 无关的 Java API：静态、运动学、动态刚体，复合 Box、静态三角网格、动态凸包，质量与惯性、接触材质、命中点冲量、姿态与最近射线命中。
 - 服务端按维度按需创建场景；60 Hz 固定步进，每个 Minecraft tick 最多补算 4 步。
 - 世界与句柄隔离、线程限制、关闭时资源释放、刚体/形状/材质数量预算。
 - 临时金块刚体演示：对周围加载地形做有限碰撞快照，用原版 BlockDisplay 显示姿态；30 秒后清理，不写入世界存档。
 - 原生初始化/错误、场景关闭、演示创建日志和可切换的运行汇总。
+- 可选 AssimpLoader 桥接：每个 profile 独立选择 `CUBE` 或 `MESH`，原始静态子网格按材质键接入 PhysX；同 profile 实例复用烹制缓存，卸载实例时移除刚体。
+- 数据包/Java/KubeJS 配置物理材料和弹丸参数；射线命中返回子网格及完整物理材料，盒体和三角网格可查询材料出口。
+- 可选 TaCZ 动能弹适配：停止、贯穿、跳弹、每 tick 有限次剩余线段续行；保留原有可取消事件和实体命中顺序。爆炸弹仍交给 TaCZ 自己处理。
+- 自有 C++ 几何模块：不可变 BVH、批量厚度查询、盒体并集出口；固定 Manifold 3.5.4 后实现闭合 Mesh 锥形孔减法、断面分割。`SolidGeometry` 目前是独立基础 API，尚未自动改写游戏实例。
+- LookDev 扩展：Collision、Materials、Ballistics、Debug 面板，预览缓存、原始 glTF 几何和服务端数据包导出；原版粒子按材质和耗散能量生成，受每维度每 tick 预算限制。
 
 ## 游戏内诊断
 
@@ -18,6 +23,8 @@
 | 命令 | 行为 |
 |---|---|
 | /phyworks status | 查看后端可用性与场景数量 |
+| /phyworks models | 查看 Assimp 实例接入、待处理与拒绝数量 |
+| /phyworks ballistics | 查看 TaCZ 命中、停弹、贯穿、跳弹计数 |
 | /phyworks test | 在独立临时场景检查重力、接触、冲量与射线 |
 | /phyworks demo | 在玩家上方生成一个真实 PhysX 刚体，以金块显示；替换当前维度的旧演示 |
 | /phyworks ray | 查询视线前方 16 米内的 PhyWorks 碰撞体 |
@@ -35,6 +42,8 @@ PhysicsWorld world = ServerPhysics.world(level);
 BodyHandle body = world.addBody(BodyDefinition.box(
         BodyType.DYNAMIC, new Vector3(x, y, z), new Vector3(0.5, 0.5, 0.5), 2));
 world.impulse(body, new Vector3(0, 8, 0));
+// A world-space contact point also generates angular impulse.
+world.impulseAt(body, new Vector3(x, y + 0.4, z), new Vector3(2, 0, 0));
 BodyState state = world.state(body);
 // The owner must remove the body when its gameplay object is removed.
 world.removeBody(body);
@@ -42,9 +51,23 @@ world.removeBody(body);
 
 API 使用米、千克、秒；Box 尺寸为半边长。每个场景使用局部原点；当前服务端场景以世界出生点为原点，支持其周围每轴 8192 米范围。独立后端场景可以通过 WorldSettings 指定其他原点。跨区域场景迁移尚未实现。
 
+## 模型模式与材料
+
+同一世界中可混用两种模式。Assimp 碰撞 profile 中的 `physicsMode` 默认为 `CUBE`，设为 `MESH` 则使用原始静态三角网格。两种模式下玩家移动均使用 AssimpLoader 冻结的 cube；切换模式、网格规则与材料只在下次服务器启动或单人重新进世界时生效。
+
+配置格式、Java/KubeJS 示例、缓存及限制见 [模型与材料接入](docs/assimp-modes.md)。Showcase 的刀具保留 CUBE，PBR 球采用 MESH，并分别绑定玻璃/钢材。动态凹形物体需分解为多个凸包；网格破坏的游戏内替换、纹理、存档和拓扑同步仍需完成。
+
 ## 构建与测试
 
 需要 JDK 17 和 21，可由 Gradle toolchain 查找。使用与相邻 AssimpLoader 工程一致的 ModDevGradle 2.0.148 / Stonecutter 0.9.8。
+
+Windows 自有 C++ 模块需要 Visual Studio 2022 C++ 工具链、CMake 和 Git。先运行：
+
+```powershell
+.\tools\build-geometry.ps1
+```
+
+脚本下载固定提交的 Manifold，执行 CTest，再将自包含 DLL 放入 native/phyworks_geometry/dist/natives/windows-x86_64。Gradle 会把该目录的 natives 打入两个版本。未构建时厚度查询退回 Java，实时实体切割 API 则明确报缺少原生库；Linux/macOS 自有几何二进制尚未构建。
 
 ```powershell
 .\gradlew.bat buildAndCollect --console=plain
@@ -59,6 +82,8 @@ build 会运行真实 PhysX JUnit 测试，以及 releaseNativeSmoke：后者仅
 ```powershell
 .\gradlew.bat :1.20.1-forge:runServer -PserverSmoke '-PserverGameDir=run-smoke/1.20.1' --console=plain
 .\gradlew.bat :1.21.1-neoforge:runServer -PserverSmoke '-PserverGameDir=run-smoke/1.21.1' --console=plain
+.\gradlew.bat :1.20.1-forge:runServer -PwithTacz -PserverTaczSmoke '-PserverGameDir=run-smoke/1.20.1' --console=plain
+.\gradlew.bat :1.21.1-neoforge:runServer -PwithTacz -PserverTaczSmoke '-PserverGameDir=run-smoke/1.21.1' --console=plain
 ```
 
 serverSmoke 只允许 project/run-smoke/ 内的目录。它验证原生场景，再通过真实服务器 tick 推进演示，检查刚体落地/显示实体姿态/240 次步进，然后停止测试服务器。缺少成功标记或出现失败标记时 Gradle 任务失败。
@@ -70,7 +95,7 @@ serverSmoke 只允许 project/run-smoke/ 内的目录。它验证原生场景，
 | 验证 | 1.20.1 Forge | 1.21.1 NeoForge |
 |---|---|---|
 | 编译与发布打包 | 通过 | 通过 |
-| JUnit，8 项/目标 | 通过 | 通过 |
+| JUnit，原生接触/网格/缓存测试 | 通过 | 通过 |
 | 发布 JAR 原生执行 | 通过 | 通过 |
 | 隔离开发专服加载及 80 tick 演示 | 通过 | 通过 |
 | 原生错误计数 | 0 | 0 |
@@ -81,16 +106,18 @@ serverSmoke 只允许 project/run-smoke/ 内的目录。它验证原生场景，
 
 ## 后续阶段
 
-1. AssimpLoader Mesh/cube 烘焙适配、玩家移动碰撞和正式区块碰撞桥接。
-2. JSON/Java/KubeJS profile、世界会话冻结和服务器碰撞缓存同步。
-3. RigWorks Unity Rigidbody/Collider/Joint 清单转换。
-4. 通用弹丸材料响应和可选 TACZ 适配，贯穿、跳弹及单一爆炸处理。
-5. 稀疏弹孔、破片连接图、预烘焙/实时混合破坏、状态保存和多人同步。
+1. 将 C++ 损伤结果按 revision 原子替换游戏实例的渲染、挡弹和玩家碰撞。
+2. 内部表面的 UV/颜色转移、支撑连接与累计结构损伤、带转矩的碎片落地。
+3. 破坏状态保存、晚加入玩家快照、移动碎片插值和正式区块碰撞更新。
+4. 独立 shader 尘土/火光能力、Iris/Oculus 与多人实际验证、持续射击性能测量。
+5. RigWorks Unity Rigidbody/Collider/Joint 清单转换，爆炸对注册物理体的冲量/破坏联动。
 
-这些功能尚未实现，具体合同见 [调研报告](docs/research-report.zh-CN.md)。AssimpLoader、AssimpShowcase、RigWorks 与 TACZ 本轮未修改。
+AssimpLoader/Showcase 提供静态 profile 双模式、子网格/材质键和实例生命周期；PhyWorks 拥有物理、材料与 TaCZ 适配。cube 的会话冻结和客户端同步由 AssimpLoader 提供。完整木柱贯穿、打断坠落与多人显示仍未达到验收条件；具体状态见 [实施与验证](docs/mesh-destruction.md)。本轮未修改 RigWorks 与 TACZ 上游源码。
 
 ## 共存与授权
 
 当前检测到 PhysicsMod 时会禁用 PhyWorks 原生场景并记录原因：双方共享进程中的 PhysX foundation/JNI 版本协调尚未实现。其他同时初始化 PhysX 的模组也需实际验证，不能直接共用原生指针。
+
+检测到 TaCZ-Ballistic（visceral_block_holes）时，PhyWorks 让出 TaCZ trace hooks，关闭自己的 TaCZ 适配，避免两个 Redirect 冲突和重复扣能。通用物理 API 保持可用；这不是两套弹道系统共同处理同一命中的兼容实现。
 
 PhyWorks 采用 MIT；上游绑定和 SDK 的来源与通知见 [第三方声明](docs/THIRD_PARTY_NOTICES.md)。未复制恢复版 PhysicsMod 的模组实现代码。
