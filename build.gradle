@@ -1,0 +1,155 @@
+plugins {
+    id 'java-library'
+    id 'dev.kikugie.stonecutter'
+    id 'net.neoforged.moddev.legacyforge' version '2.0.148' apply false
+    id 'net.neoforged.moddev' version '2.0.148' apply false
+}
+
+def forge = mod_loader == 'forge'
+apply plugin: forge ? 'net.neoforged.moddev.legacyforge' : 'net.neoforged.moddev'
+
+def serverDirectory = rootProject.file(project.findProperty('serverGameDir') ?: "run-server-${minecraft_version}")
+if (project.hasProperty('serverSmoke') && (!project.hasProperty('serverGameDir')
+        || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
+    throw new GradleException('serverSmoke requires serverGameDir under this project/run-smoke/')
+}
+
+version = mod_version
+group = maven_group
+base { archivesName = "${mod_id}-${minecraft_version}" }
+java.toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger())
+
+if (forge) {
+    legacyForge {
+        enable {
+            forgeVersion = "${minecraft_version}-${forge_version}"
+            disableRecompilation = false
+        }
+        runs {
+            client { client(); gameDirectory = rootProject.file('run-1.20.1') }
+            server {
+                server(); gameDirectory = serverDirectory; programArgument '--nogui'
+                if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+            }
+        }
+        mods { phyworks { sourceSet sourceSets.main } }
+        addModdingDependenciesTo sourceSets.test
+    }
+} else {
+    neoForge {
+        version = neo_version
+        runs {
+            client { client(); gameDirectory = rootProject.file('run-1.21.1') }
+            server {
+                server(); gameDirectory = serverDirectory; programArgument '--nogui'
+                if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+            }
+        }
+        mods { phyworks { sourceSet sourceSets.main } }
+        addModdingDependenciesTo sourceSets.test
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.neoforged.net/releases' }
+}
+
+configurations {
+    physxNatives {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+dependencies {
+    jarJar(api("de.fabmax:physx-jni:${physx_version}") { transitive = false }) {
+        version { strictly "[${physx_version}]"; prefer physx_version }
+    }
+    additionalRuntimeClasspath("de.fabmax:physx-jni:${physx_version}") { transitive = false }
+    for (platform in ['windows', 'linux', 'macos', 'macos-arm64']) {
+        def nativeCoordinate = "de.fabmax:physx-jni:${physx_version}:natives-${platform}"
+        runtimeOnly(nativeCoordinate) { transitive = false }
+        physxNatives(nativeCoordinate) { transitive = false }
+        additionalRuntimeClasspath(nativeCoordinate) { transitive = false }
+    }
+    testImplementation platform("org.junit:junit-bom:${junit_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+stonecutter.tasks.configureSource(sourceSets.test)
+
+def metadata = [mod_id: mod_id, mod_name: mod_name, mod_version: mod_version,
+                mod_authors: mod_authors, mod_license: mod_license, mod_description: mod_description,
+                minecraft_version_range: minecraft_version_range, loader_version_range: loader_version_range,
+                pack_format: pack_format]
+if (forge) metadata.forge_version_range = forge_version_range
+else metadata.neo_version_range = neo_version_range
+
+tasks.named('processResources', ProcessResources) {
+    inputs.properties metadata
+    filesMatching(['META-INF/mods.toml', 'META-INF/neoforge.mods.toml', 'pack.mcmeta']) { expand metadata }
+}
+
+tasks.named('jar', Jar) {
+    archiveClassifier = mod_loader
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
+    from(rootProject.file('docs/THIRD_PARTY_NOTICES.md')) { into 'META-INF' }
+    from({ configurations.physxNatives.collect { zipTree(it).matching { include 'de/fabmax/physxjni/**' } } })
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    maxParallelForks = 1
+    testLogging { events 'failed', 'skipped'; exceptionFormat = 'full' }
+}
+
+tasks.named('runServer') {
+    if (project.hasProperty('serverSmoke')) {
+        doLast {
+            def log = new File(serverDirectory, 'logs/latest.log').getText('UTF-8')
+            if (!log.contains('PHYWORKS_SMOKE_PASS') || !log.contains('PHYWORKS_SERVER_TICK_PASS')
+                    || log.contains('PHYWORKS_SMOKE_FAIL')) {
+                throw new GradleException('PhyWorks server smoke failed; inspect ' + serverDirectory + '/logs/latest.log')
+            }
+        }
+    }
+}
+
+def releaseSmokeDir = layout.buildDirectory.dir('release-native-smoke')
+tasks.register('prepareReleaseNativeSmoke', Sync) {
+    dependsOn forge ? tasks.named('reobfJar') : tasks.named('jar')
+    from({ zipTree(tasks.named('jar', Jar).get().archiveFile.get().asFile) }) {
+        include 'META-INF/jarjar/*.jar'
+    }
+    into releaseSmokeDir
+    doLast {
+        def artifact = tasks.named('jar', Jar).get().archiveFile.get().asFile
+        new java.util.zip.ZipFile(artifact).withCloseable { zip ->
+            ['de/fabmax/physxjni/windows/PhysXJniBindings_64.dll',
+             'de/fabmax/physxjni/linux/libPhysXJniBindings_64.so',
+             'de/fabmax/physxjni/macos/libPhysXJniBindings_64.dylib',
+             'de/fabmax/physxjni/macosarm/libPhysXJniBindings_64.dylib',
+             'META-INF/THIRD_PARTY_NOTICES.md'].each { path ->
+                if (zip.getEntry(path) == null) throw new GradleException('Release JAR missing ' + path)
+            }
+        }
+    }
+}
+
+tasks.register('releaseNativeSmoke', JavaExec) {
+    group = 'verification'
+    description = 'Runs native contact/impulse/query checks using only packaged bindings and natives.'
+    dependsOn tasks.named('prepareReleaseNativeSmoke')
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(java_version.toInteger()) }
+    mainClass = 'cn.minerealms.phyworks.core.NativeSmoke'
+    classpath = files(tasks.named('jar', Jar).flatMap { it.archiveFile },
+            releaseSmokeDir.map { it.file("META-INF/jarjar/physx-jni-${physx_version}.jar") })
+    classpath += configurations.testRuntimeClasspath.filter { it.name.startsWith('slf4j-api-') }
+}
+
+tasks.named('check') { dependsOn tasks.named('releaseNativeSmoke') }

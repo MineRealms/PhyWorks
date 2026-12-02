@@ -1,0 +1,102 @@
+package cn.minerealms.phyworks.minecraft;
+
+import cn.minerealms.phyworks.PhyWorks;
+import cn.minerealms.phyworks.api.*;
+import cn.minerealms.phyworks.backend.physx.PhysXBackend;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraftforge.fml.ModList;
+
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+/** Server-only entry point. World ownership and mutation remain on the server thread. */
+public final class ServerPhysics {
+    private static final PhysicsBackend BACKEND = new PhysXBackend();
+    private static final Map<ServerLevel, PhysicsWorld> WORLDS = new IdentityHashMap<>();
+    private static final Map<ServerLevel, String> FAILED = new IdentityHashMap<>();
+    private static MinecraftServer server;
+    private static String unavailable = "Server has not started";
+    private static boolean debug;
+
+    public static void start(MinecraftServer activeServer) {
+        server = activeServer;
+        if (ModList.get().isLoaded("physicsmod")) {
+            unavailable = "PhysicsMod detected; sharing its PhysX SDK is not yet supported";
+            PhyWorks.LOGGER.error("PhyWorks simulation disabled: {}", unavailable);
+            return;
+        }
+        try (PhysicsWorld probe = BACKEND.createWorld(WorldSettings.defaults())) {
+            probe.stats();
+            unavailable = null;
+            PhyWorks.LOGGER.info("Server physics ready: backend={}, fixedStep=1/60s, maxSubsteps=4", BACKEND.id());
+        } catch (RuntimeException | LinkageError e) {
+            unavailable = "Native initialization failed: " + e.getClass().getSimpleName();
+            PhyWorks.LOGGER.error("PhysX initialization failed on {}/{}; simulation disabled",
+                    System.getProperty("os.name"), System.getProperty("os.arch"), e);
+        }
+    }
+
+    public static PhysicsWorld world(ServerLevel level) {
+        checkThread(level);
+        if (unavailable != null) throw new IllegalStateException(unavailable);
+        if (FAILED.containsKey(level)) throw new IllegalStateException(FAILED.get(level));
+        return WORLDS.computeIfAbsent(level, key -> {
+            var spawn = key.getSharedSpawnPos();
+            WorldSettings d = WorldSettings.defaults();
+            return BACKEND.createWorld(new WorldSettings(new Vector3(spawn.getX(), spawn.getY(), spawn.getZ()),
+                    d.gravity(), d.fixedStepSeconds(), d.maxSubsteps(), d.maxBodies(), d.maxShapes()));
+        });
+    }
+
+    static void tick(ServerLevel level) {
+        PhysicsWorld world = WORLDS.get(level);
+        if (world == null) return;
+        try {
+            world.advance(0.05);
+            DebugDemo.tick(level, world);
+            if (debug && level.getGameTime() % 200 == 0) {
+                PhyWorks.LOGGER.info("world={} stats={}", level.dimension().location(), world.stats());
+            }
+        } catch (RuntimeException | LinkageError e) {
+            FAILED.put(level, "Physics scene disabled after simulation failure; restart world to retry");
+            PhyWorks.LOGGER.error("Physics scene failed: dimension={}", level.dimension().location(), e);
+            unload(level);
+        }
+    }
+
+    static void unload(ServerLevel level) {
+        PhysicsWorld world = WORLDS.remove(level);
+        if (world != null) {
+            try { DebugDemo.clear(level, world); }
+            finally { world.close(); }
+            PhyWorks.LOGGER.info("Closed physics scene: {}", level.dimension().location());
+        }
+    }
+
+    static void stop() {
+        try {
+            for (ServerLevel level : WORLDS.keySet().toArray(ServerLevel[]::new)) {
+                try { unload(level); }
+                catch (RuntimeException e) { PhyWorks.LOGGER.error("Failed closing scene {}", level.dimension().location(), e); }
+            }
+        } finally {
+            FAILED.clear();
+            debug = false;
+            server = null;
+            unavailable = "Server has stopped";
+        }
+    }
+
+    private static void checkThread(ServerLevel level) {
+        if (server == null || level.getServer() != server || !server.isSameThread()) {
+            throw new IllegalStateException("Server physics must be called from the active server thread");
+        }
+    }
+
+    static String status() { return unavailable == null ? "PhysX 5.2.1 ready; scenes=" + WORLDS.size() : unavailable; }
+    static boolean available() { return unavailable == null; }
+    static void debug(boolean enabled) { debug = enabled; }
+
+    private ServerPhysics() { }
+}

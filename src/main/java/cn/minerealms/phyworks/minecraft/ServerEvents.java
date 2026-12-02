@@ -1,0 +1,72 @@
+package cn.minerealms.phyworks.minecraft;
+
+import cn.minerealms.phyworks.PhyWorks;
+import cn.minerealms.phyworks.core.NativeSmoke;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+
+public final class ServerEvents {
+    private static ServerLevel smokeLevel;
+    private static int smokeTicks;
+
+    @SubscribeEvent public static void started(ServerStartedEvent event) {
+        smokeLevel = null;
+        smokeTicks = 0;
+        ServerPhysics.start(event.getServer());
+        if (Boolean.getBoolean("phyworks.serverSmoke")) {
+            try {
+                if (!ServerPhysics.available()) throw new IllegalStateException(ServerPhysics.status());
+                PhyWorks.LOGGER.info("PHYWORKS_SMOKE_PASS {}", NativeSmoke.run());
+                smokeLevel = event.getServer().overworld();
+                DebugDemo.spawn(smokeLevel, smokeLevel.getSharedSpawnPos());
+            } catch (RuntimeException | LinkageError e) {
+                PhyWorks.LOGGER.error("PHYWORKS_SMOKE_FAIL", e);
+                event.getServer().halt(false);
+            }
+        }
+    }
+
+    //? if forge {
+    @SubscribeEvent public static void tick(net.minecraftforge.event.TickEvent.LevelTickEvent event) {
+        if (event.phase == net.minecraftforge.event.TickEvent.Phase.END && event.level instanceof ServerLevel level) {
+            tickLevel(level);
+        }
+    }
+    //?}
+    //? if neoforge {
+    /*
+    @SubscribeEvent public static void tick(net.neoforged.neoforge.event.tick.LevelTickEvent.Post event) {
+        if (event.getLevel() instanceof ServerLevel level) tickLevel(level);
+    }
+    *///?}
+
+    @SubscribeEvent public static void unloaded(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) ServerPhysics.unload(level);
+    }
+    @SubscribeEvent public static void stopping(ServerStoppingEvent event) {
+        smokeLevel = null;
+        ServerPhysics.stop();
+    }
+    @SubscribeEvent public static void commands(RegisterCommandsEvent event) { PhysicsCommands.register(event.getDispatcher()); }
+
+    private static void tickLevel(ServerLevel level) {
+        ServerPhysics.tick(level);
+        if (level == smokeLevel && ++smokeTicks >= 80) {
+            try {
+                var world = ServerPhysics.world(level);
+                if (world.stats().steps() < 240) throw new IllegalStateException("Missing server physics ticks");
+                PhyWorks.LOGGER.info("PHYWORKS_SERVER_TICK_PASS state={} stats={}", DebugDemo.verify(level, world), world.stats());
+            } catch (RuntimeException | LinkageError e) {
+                PhyWorks.LOGGER.error("PHYWORKS_SMOKE_FAIL", e);
+            } finally {
+                smokeLevel = null;
+                level.getServer().halt(false);
+            }
+        }
+    }
+    private ServerEvents() { }
+}

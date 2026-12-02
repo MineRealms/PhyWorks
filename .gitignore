@@ -1,0 +1,12 @@
+.gradle/
+.idea/
+.reference/
+build/
+logs/
+versions/*/build/
+versions/*/src/main/java/
+versions/*/src/test/
+run*/
+*.iml
+hs_err_pid*.log
+replay_pid*.log

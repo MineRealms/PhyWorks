@@ -1,0 +1,28 @@
+plugins { id 'dev.kikugie.stonecutter' }
+
+stonecutter.active('1.20.1-forge')
+stonecutter.parameters {
+    def neo = current.project.endsWith('-neoforge')
+    constants {
+        put('forge', !neo)
+        put('neoforge', neo)
+    }
+    if (neo) {
+        replacements {
+            string(neo) { replace('net.minecraftforge.eventbus.api.', 'net.neoforged.bus.api.') }
+            string(neo) { replace('net.minecraftforge.fml.', 'net.neoforged.fml.') }
+            string(neo) { replace('net.minecraftforge.common.MinecraftForge', 'net.neoforged.neoforge.common.NeoForge') }
+            string(neo) { replace('net.minecraftforge.', 'net.neoforged.neoforge.') }
+            string(neo) { replace('MinecraftForge', 'NeoForge') }
+        }
+    }
+}
+
+tasks.register('buildAndCollect', Sync) {
+    group = 'build'
+    dependsOn ':1.20.1-forge:build', ':1.20.1-forge:reobfJar', ':1.21.1-neoforge:build'
+    from(layout.projectDirectory.dir('versions/1.20.1-forge/build/libs')) { include '*-forge.jar' }
+    from(layout.projectDirectory.dir('versions/1.21.1-neoforge/build/libs')) { include '*-neoforge.jar' }
+    into layout.buildDirectory.dir('distributions')
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}
