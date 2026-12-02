@@ -12,6 +12,103 @@ import static org.junit.jupiter.api.Assertions.*;
 class PhysXWorldTest {
     private static final PhysXBackend BACKEND = new PhysXBackend();
 
+    @Test void convexFragmentRotatesFallsAndSettlesOnTerrain() {
+        float[] points = {-.4f,-1,-.4f, .4f,-1,-.4f, .4f,-1,.4f, -.4f,-1,.4f,
+                -.4f,1,-.4f, .4f,1,-.4f, .4f,1,.4f, -.4f,1,.4f};
+        ConvexMeshCollider hull = new ConvexMeshCollider("wood_fragment", PhysicsMaterial.DEFAULT, points);
+        try (PhysicsWorld world = BACKEND.createWorld(WorldSettings.defaults())) {
+            world.addBody(BodyDefinition.box(BodyType.STATIC, new Vector3(0,-.5,0), new Vector3(20,.5,20), 1));
+            BodyHandle body = world.addBody(new BodyDefinition(BodyType.DYNAMIC, new Vector3(0,3,0), Rotation.IDENTITY,
+                    List.of(), List.of(), List.of(hull), SurfaceMaterial.DEFAULT, 3));
+            world.impulseAt(body, new Vector3(0,3.8,0), new Vector3(2,0,0));
+            world.advance(.05);
+            assertTrue(Math.abs(world.state(body).rotation().z()) > .001);
+            for (int i=0; i<400; i++) world.advance(.05);
+            BodyState settled = world.state(body);
+            assertTrue(settled.sleeping());
+            assertTrue(settled.position().y() > .35 && settled.position().y() < 1.1);
+            assertEquals(0, world.stats().nativeErrors());
+        }
+    }
+
+    @Test void offCenterImpulseTransfersMomentumAndRotatesAroundCenterOfMass() {
+        WorldSettings d = WorldSettings.defaults();
+        try (PhysicsWorld world = BACKEND.createWorld(new WorldSettings(d.origin(), Vector3.ZERO,
+                d.fixedStepSeconds(), d.maxSubsteps(), d.maxBodies(), d.maxShapes()))) {
+            BodyHandle body = world.addBody(BodyDefinition.box(BodyType.DYNAMIC, new Vector3(0, 3, 0),
+                    new Vector3(.25, 1, .25), 2));
+            world.impulseAt(body, new Vector3(0, 4, 0), new Vector3(2, 0, 0));
+            world.advance(.05);
+            BodyState state = world.state(body);
+            assertEquals(1, state.velocity().x(), .02);
+            assertTrue(Math.abs(state.rotation().z()) > .01, "Off-center impulse must produce rotation");
+            assertThrows(IllegalArgumentException.class,
+                    () -> world.impulseAt(body, new Vector3(0, 500, 0), new Vector3(1, 0, 0)));
+            assertEquals(0, world.stats().nativeErrors());
+        }
+    }
+
+    @Test void staticTriangleMeshesKeepGeometryMaterialsAndReuseCookedData() {
+        SurfaceMaterial glass = new SurfaceMaterial("test:glass", .5f, .4f, .05f);
+        SurfaceMaterial steel = new SurfaceMaterial("test:steel", .6f, .4f, .15f);
+        TriangleMeshCollider left = new TriangleMeshCollider("glass", glass,
+                new float[]{-3,0,-1, -3,0,1, -1,0,1, -1,0,-1}, new int[]{0,1,2, 0,2,3});
+        TriangleMeshCollider right = new TriangleMeshCollider("steel", steel,
+                new float[]{1,0,-1, 1,0,1, 3,0,1, 3,0,-1}, new int[]{0,1,2, 0,2,3});
+        try (PhysicsWorld world = BACKEND.createWorld(WorldSettings.defaults())) {
+            BodyHandle body = world.addBody(new BodyDefinition(BodyType.STATIC, Vector3.ZERO, Rotation.IDENTITY,
+                    List.of(), List.of(left, right), SurfaceMaterial.DEFAULT, 1));
+            assertTrue(world.raycast(new Vector3(0,2,0), new Vector3(0,-2,0)).isEmpty());
+            RayHit leftHit = world.raycast(new Vector3(-2,2,0), new Vector3(-2,-2,0)).orElseThrow();
+            assertEquals(body, leftHit.body());
+            assertEquals("glass", leftHit.part());
+            assertEquals(glass.id(), leftHit.materialId());
+            assertEquals(steel.id(), world.raycast(new Vector3(2,2,0), new Vector3(2,-2,0)).orElseThrow().materialId());
+            assertEquals(2, world.stats().cookedMeshes());
+            world.addBody(new BodyDefinition(BodyType.STATIC, new Vector3(0,0,10), Rotation.IDENTITY,
+                    List.of(), List.of(left, right), SurfaceMaterial.DEFAULT, 1));
+            assertEquals(2, world.stats().cookedMeshes());
+            assertEquals(4, world.stats().cookedTriangles());
+            BodyHandle falling = world.addBody(BodyDefinition.box(BodyType.DYNAMIC, new Vector3(2,3,0),
+                    new Vector3(.25,.25,.25), 1));
+            for (int i=0; i<100; i++) world.advance(.05);
+            assertEquals(.25, world.state(falling).position().y(), .04);
+            assertEquals(0, world.stats().nativeErrors());
+            world.removeBody(body);
+            assertTrue(world.raycast(new Vector3(-2,2,0), new Vector3(-2,-2,0)).isEmpty());
+        }
+        assertThrows(IllegalArgumentException.class, () -> new BodyDefinition(BodyType.DYNAMIC, Vector3.ZERO,
+                Rotation.IDENTITY, List.of(), List.of(left), SurfaceMaterial.DEFAULT, 1));
+    }
+
+    @Test void boxImpactParametersSurviveNativeRayQuery() {
+        PhysicsMaterial material = new PhysicsMaterial("test:wood", new SurfaceMaterial("test:wood", .7f,.55f,.08f),
+                700,20,10,.35f,10,.12f,90);
+        try (PhysicsWorld world = BACKEND.createWorld(WorldSettings.defaults())) {
+            world.addBody(new BodyDefinition(BodyType.STATIC, Vector3.ZERO, Rotation.IDENTITY,
+                    List.of(new BoxCollider("wood", Vector3.ZERO, new Vector3(.5,.5,.5), material)), SurfaceMaterial.DEFAULT, 1));
+            assertEquals(material, world.raycast(new Vector3(0,2,0),new Vector3(0,-2,0)).orElseThrow().material());
+            RayHit entry = world.raycast(new Vector3(0,2,0),new Vector3(0,-2,0)).orElseThrow();
+            assertEquals(-.5, world.materialExit(entry,new Vector3(0,-1,0),2).orElseThrow().y(),1e-6);
+            assertTrue(world.materialExit(entry,new Vector3(0,-1,0),.1).isEmpty());
+            assertEquals(0, world.stats().nativeErrors());
+        }
+    }
+
+    @Test void triangleMeshesCopyInputAndRejectUnsafeGeometry() {
+        float[] vertices = {0,0,0, 1,0,0, 0,0,1};
+        int[] triangles = {0,1,2};
+        TriangleMeshCollider mesh = new TriangleMeshCollider("part", SurfaceMaterial.DEFAULT, vertices, triangles);
+        vertices[0] = 8;
+        triangles[0] = 100;
+        mesh.vertices()[0] = 9;
+        mesh.triangles()[0] = 100;
+        assertEquals(0, mesh.vertices()[0]);
+        assertEquals(0, mesh.triangles()[0]);
+        assertThrows(IllegalArgumentException.class, () -> new TriangleMeshCollider("bad", SurfaceMaterial.DEFAULT,
+                vertices, triangles));
+    }
+
     @Test void gravityContactImpulseAndRaycastUseRealNativeScene() {
         try (PhysicsWorld world = BACKEND.createWorld(WorldSettings.defaults())) {
             BodyHandle floor = world.addBody(BodyDefinition.box(BodyType.STATIC,

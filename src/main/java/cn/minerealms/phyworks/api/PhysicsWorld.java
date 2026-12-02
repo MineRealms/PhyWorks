@@ -8,8 +8,11 @@ public interface PhysicsWorld extends AutoCloseable {
     void removeBody(BodyHandle handle);
     BodyState state(BodyHandle handle);
     void impulse(BodyHandle handle, Vector3 impulseNewtonSeconds);
+    void impulseAt(BodyHandle handle, Vector3 worldPosition, Vector3 impulseNewtonSeconds);
     void kinematicTarget(BodyHandle handle, Vector3 position, Rotation rotation);
     Optional<RayHit> raycast(Vector3 start, Vector3 end);
+    /** Exact local material exit when this backend owns the shape; empty means use the caller's open-surface policy. */
+    default Optional<Vector3> materialExit(RayHit entry, Vector3 direction, double limitM) { return Optional.empty(); }
     int advance(double elapsedSeconds);
     WorldStats stats();
     @Override void close();

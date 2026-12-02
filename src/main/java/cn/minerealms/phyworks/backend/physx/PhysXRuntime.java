@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import physx.PxTopLevelFunctions;
 import physx.common.*;
+import physx.cooking.PxCookingParams;
 import physx.physics.PxPhysics;
 
 import java.util.Locale;
@@ -18,6 +19,7 @@ final class PhysXRuntime {
     private final AtomicLong errors = new AtomicLong();
     final PxPhysics physics;
     final PxTolerancesScale tolerances;
+    final PxCookingParams cookingParams;
     final PxDefaultCpuDispatcher dispatcher;
 
     static synchronized PhysXRuntime acquire() {
@@ -63,6 +65,7 @@ final class PhysXRuntime {
                     PxTopLevelFunctions.CreateFoundation(version, allocator, callback), PxFoundation::release);
             tolerances = resources.own(new PxTolerancesScale(), PxTolerancesScale::destroy);
             physics = resources.own(PxTopLevelFunctions.CreatePhysics(version, foundation, tolerances), PxPhysics::release);
+            cookingParams = resources.own(new PxCookingParams(tolerances), PxCookingParams::destroy);
             int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
             dispatcher = resources.own(PxTopLevelFunctions.DefaultCpuDispatcherCreate(threads), PxDefaultCpuDispatcher::destroy);
             LOG.info("Loaded PhysX 5.2.1 / physx-jni 2.2.2; platform={}/{}, CPU workers={}", os, arch, threads);

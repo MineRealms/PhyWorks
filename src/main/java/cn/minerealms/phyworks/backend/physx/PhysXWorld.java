@@ -2,17 +2,30 @@ package cn.minerealms.phyworks.backend.physx;
 
 import cn.minerealms.phyworks.api.*;
 import cn.minerealms.phyworks.core.FixedStepper;
+import cn.minerealms.phyworks.geometry.FrozenGeometry;
 import physx.PxTopLevelFunctions;
 import physx.common.*;
+import physx.cooking.PxTriangleMeshDesc;
+import physx.cooking.PxConvexMeshDesc;
+import physx.cooking.PxConvexFlags;
+import physx.cooking.PxConvexFlagEnum;
 import physx.extensions.PxRigidBodyExt;
 import physx.geometry.PxBoxGeometry;
+import physx.geometry.PxMeshGeometryFlags;
+import physx.geometry.PxMeshGeometryFlagEnum;
+import physx.geometry.PxTriangleMesh;
+import physx.geometry.PxTriangleMeshGeometry;
+import physx.geometry.PxConvexMesh;
+import physx.geometry.PxConvexMeshGeometry;
 import physx.physics.*;
+import physx.support.Vector_PxU32;
+import physx.support.Vector_PxVec3;
 
 import java.util.*;
 
 final class PhysXWorld implements PhysicsWorld {
-    private record ShapeOwner(BodyHandle body, String part, String material) { }
-    private record Body(PxRigidActor actor, BodyType type, List<Long> shapes) { }
+    private record ShapeOwner(BodyHandle body, String part, PhysicsMaterial material) { }
+    private record Body(PxRigidActor actor, BodyType type, List<Long> shapes, BodyDefinition definition) { }
     private final Thread owner = Thread.currentThread();
     private final UUID id = UUID.randomUUID();
     private final WorldSettings settings;
@@ -21,6 +34,11 @@ final class PhysXWorld implements PhysicsWorld {
     private final Map<Long, Body> bodies = new LinkedHashMap<>();
     private final Map<Long, ShapeOwner> shapes = new HashMap<>();
     private final Map<SurfaceMaterial, PxMaterial> materials = new HashMap<>();
+    private final Map<TriangleMeshCollider, PxTriangleMesh> cookedMeshes = new IdentityHashMap<>();
+    private final Map<TriangleMeshCollider, FrozenGeometry> geometryQueries = new IdentityHashMap<>();
+    private final Map<ConvexMeshCollider, PxConvexMesh> cookedConvexes = new IdentityHashMap<>();
+    private final Map<ConvexMeshCollider, Integer> convexUsers = new IdentityHashMap<>();
+    private int cookedTriangles;
     private final PhysXRuntime runtime;
     private final PxScene scene;
     private final PxVec3 vector;
@@ -76,23 +94,25 @@ final class PhysXWorld implements PhysicsWorld {
     @Override public BodyHandle addBody(BodyDefinition definition) {
         check();
         Objects.requireNonNull(definition);
-        if (bodies.size() >= settings.maxBodies() || shapes.size() + definition.colliders().size() > settings.maxShapes()) {
+        int shapeCount = definition.colliders().size() + definition.triangleMeshes().size() + definition.convexMeshes().size();
+        if (bodies.size() >= settings.maxBodies() || shapes.size() + shapeCount > settings.maxShapes()) {
             throw new IllegalStateException("Physics world body/shape budget exceeded");
         }
         setPose(definition.position(), definition.rotation());
-        PxMaterial material = material(definition.material());
         PxRigidActor actor = definition.type() == BodyType.STATIC
                 ? runtime.physics.createRigidStatic(pose) : runtime.physics.createRigidDynamic(pose);
         if (actor == null || actor.getAddress() == 0) throw new IllegalStateException("Cannot create PhysX actor");
         BodyHandle handle = new BodyHandle(id, ++nextBody);
         List<Long> attached = new ArrayList<>();
+        PhysicsMaterial boxMaterial = PhysicsMaterial.contactOnly(definition.material());
         boolean inScene = false;
         try {
             for (BoxCollider collider : definition.colliders()) {
+                PhysicsMaterial surface = collider.material() == null ? boxMaterial : collider.material();
                 PxBoxGeometry geometry = new PxBoxGeometry((float) collider.halfExtents().x(),
                         (float) collider.halfExtents().y(), (float) collider.halfExtents().z());
                 try {
-                    PxShape shape = runtime.physics.createShape(geometry, material, true, shapeFlags);
+                    PxShape shape = runtime.physics.createShape(geometry, material(surface.contact()), true, shapeFlags);
                     if (shape == null || shape.getAddress() == 0) throw new IllegalStateException("Cannot create PhysX shape");
                     try {
                         write(vector, collider.offset());
@@ -103,7 +123,35 @@ final class PhysXWorld implements PhysicsWorld {
                                 Math.min(collider.halfExtents().y(), collider.halfExtents().z())) * 0.2));
                         if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach PhysX shape");
                         attached.add(shape.getAddress());
-                        shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), definition.material().id()));
+                        shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), surface));
+                    } finally { shape.release(); }
+                } finally { geometry.destroy(); }
+            }
+            for (TriangleMeshCollider collider : definition.triangleMeshes()) {
+                PxTriangleMeshGeometry geometry = new PxTriangleMeshGeometry(cook(collider));
+                PxMeshGeometryFlags meshFlags = new PxMeshGeometryFlags((byte) PxMeshGeometryFlagEnum.eDOUBLE_SIDED.value);
+                try {
+                    geometry.setMeshFlags(meshFlags);
+                    PxShape shape = runtime.physics.createShape(geometry, material(collider.material().contact()), true, shapeFlags);
+                    if (shape == null || shape.getAddress() == 0) throw new IllegalStateException("Cannot create PhysX mesh shape");
+                    try {
+                        shape.setSimulationFilterData(filterData);
+                        if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach PhysX mesh shape");
+                        attached.add(shape.getAddress());
+                        shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), collider.material()));
+                    } finally { shape.release(); }
+                } finally { meshFlags.destroy(); geometry.destroy(); }
+            }
+            for (ConvexMeshCollider collider : definition.convexMeshes()) {
+                PxConvexMeshGeometry geometry = new PxConvexMeshGeometry(cook(collider));
+                try {
+                    PxShape shape = runtime.physics.createShape(geometry, material(collider.material().contact()), true, shapeFlags);
+                    if (shape == null || shape.getAddress() == 0) throw new IllegalStateException("Cannot create convex shape");
+                    try {
+                        shape.setSimulationFilterData(filterData);
+                        if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach convex shape");
+                        attached.add(shape.getAddress());
+                        shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), collider.material()));
                     } finally { shape.release(); }
                 } finally { geometry.destroy(); }
             }
@@ -118,13 +166,50 @@ final class PhysXWorld implements PhysicsWorld {
             }
             if (!scene.addActor(actor)) throw new IllegalStateException("Cannot add actor to scene");
             inScene = true;
-            bodies.put(handle.sequence(), new Body(actor, definition.type(), List.copyOf(attached)));
+            for (ConvexMeshCollider collider : definition.convexMeshes()) convexUsers.merge(collider, 1, Integer::sum);
+            bodies.put(handle.sequence(), new Body(actor, definition.type(), List.copyOf(attached), definition));
             return handle;
         } catch (RuntimeException | LinkageError e) {
             attached.forEach(shapes::remove);
             if (inScene) scene.removeActor(actor);
             actor.release();
+            for (ConvexMeshCollider collider : definition.convexMeshes()) {
+                if (!convexUsers.containsKey(collider)) {
+                    PxConvexMesh mesh = cookedConvexes.remove(collider);
+                    if (mesh != null) mesh.release();
+                }
+            }
             throw e;
+        }
+    }
+
+    private PxTriangleMesh cook(TriangleMeshCollider collider) {
+        PxTriangleMesh cached = cookedMeshes.get(collider);
+        if (cached != null) return cached;
+        if (cookedMeshes.size() >= 1024 || cookedTriangles + (long) collider.triangleCount() > 4_000_000)
+            throw new IllegalStateException("Physics world cooked-mesh budget exceeded");
+        try (NativeResources input = new NativeResources()) {
+            Vector_PxVec3 points = input.own(new Vector_PxVec3(), Vector_PxVec3::destroy);
+            Vector_PxU32 indices = input.own(new Vector_PxU32(), Vector_PxU32::destroy);
+            PxVec3 point = input.own(new PxVec3(), PxVec3::destroy);
+            float[] vertices = collider.vertices();
+            for (int i = 0; i < vertices.length; i += 3) {
+                point.setX(vertices[i]); point.setY(vertices[i + 1]); point.setZ(vertices[i + 2]);
+                points.push_back(point);
+            }
+            for (int index : collider.triangles()) indices.push_back(index);
+            PxBoundedData pointData = input.own(new PxBoundedData(), PxBoundedData::destroy);
+            pointData.setCount(points.size()); pointData.setStride(PxVec3.SIZEOF); pointData.setData(points.data());
+            PxBoundedData indexData = input.own(new PxBoundedData(), PxBoundedData::destroy);
+            indexData.setCount(indices.size() / 3); indexData.setStride(12); indexData.setData(indices.data());
+            PxTriangleMeshDesc descriptor = input.own(new PxTriangleMeshDesc(), PxTriangleMeshDesc::destroy);
+            descriptor.setPoints(pointData); descriptor.setTriangles(indexData);
+            if (!descriptor.isValid()) throw new IllegalArgumentException("Invalid PhysX triangle mesh descriptor");
+            PxTriangleMesh mesh = PxTopLevelFunctions.CreateTriangleMesh(runtime.cookingParams, descriptor);
+            if (mesh == null || mesh.getAddress() == 0) throw new IllegalArgumentException("PhysX triangle mesh cooking failed");
+            cookedMeshes.put(collider, mesh);
+            cookedTriangles += collider.triangleCount();
+            return mesh;
         }
     }
 
@@ -139,10 +224,43 @@ final class PhysXWorld implements PhysicsWorld {
         return result;
     }
 
+    private PxConvexMesh cook(ConvexMeshCollider collider) {
+        PxConvexMesh cached = cookedConvexes.get(collider);
+        if (cached != null) return cached;
+        if (cookedConvexes.size() >= 1024) throw new IllegalStateException("Cooked convex mesh budget exceeded");
+        try (NativeResources input = new NativeResources()) {
+            Vector_PxVec3 points = input.own(new Vector_PxVec3(), Vector_PxVec3::destroy);
+            PxVec3 point = input.own(new PxVec3(), PxVec3::destroy);
+            float[] vertices = collider.vertices();
+            for (int i = 0; i < vertices.length; i += 3) {
+                point.setX(vertices[i]); point.setY(vertices[i+1]); point.setZ(vertices[i+2]);
+                points.push_back(point);
+            }
+            PxBoundedData data = input.own(new PxBoundedData(), PxBoundedData::destroy);
+            data.setCount(points.size()); data.setStride(PxVec3.SIZEOF); data.setData(points.data());
+            PxConvexMeshDesc descriptor = input.own(new PxConvexMeshDesc(), PxConvexMeshDesc::destroy);
+            descriptor.setPoints(data);
+            PxConvexFlags flags = input.own(new PxConvexFlags((short) PxConvexFlagEnum.eCOMPUTE_CONVEX.value), PxConvexFlags::destroy);
+            descriptor.setFlags(flags);
+            PxConvexMesh hull = PxTopLevelFunctions.CreateConvexMesh(runtime.cookingParams, descriptor);
+            if (hull == null || hull.getAddress() == 0) throw new IllegalArgumentException("Convex hull cooking failed");
+            cookedConvexes.put(collider, hull);
+            return hull;
+        }
+    }
+
     @Override public void removeBody(BodyHandle handle) {
         Body body = body(handle);
         scene.removeActor(body.actor());
         body.actor().release();
+        for (ConvexMeshCollider collider : body.definition().convexMeshes()) {
+            int users = convexUsers.getOrDefault(collider, 0);
+            if (users <= 1) {
+                convexUsers.remove(collider);
+                PxConvexMesh mesh = cookedConvexes.remove(collider);
+                if (mesh != null) mesh.release();
+            } else convexUsers.put(collider, users - 1);
+        }
         body.shapes().forEach(shapes::remove);
         bodies.remove(handle.sequence());
     }
@@ -167,6 +285,18 @@ final class PhysXWorld implements PhysicsWorld {
         if (impulse.length() > 10_000_000) throw new IllegalArgumentException("Impulse exceeds supported limit");
         write(vector, impulse);
         ((PxRigidDynamic) body.actor()).addForce(vector, PxForceModeEnum.eIMPULSE, true);
+    }
+
+    @Override public void impulseAt(BodyHandle handle, Vector3 worldPosition, Vector3 impulse) {
+        Body body = body(handle);
+        if (body.type() != BodyType.DYNAMIC) throw new IllegalArgumentException("Impulses require a dynamic body");
+        if (impulse.length() > 10_000_000) throw new IllegalArgumentException("Impulse exceeds supported limit");
+        Vector3 point = local(worldPosition);
+        if (point.subtract(read(body.actor().getGlobalPose().getP())).length() > 256)
+            throw new IllegalArgumentException("Impulse application point is too far from the body");
+        write(vector, impulse);
+        write(direction, point);
+        PxRigidBodyExt.addForceAtPos((PxRigidDynamic) body.actor(), vector, direction, PxForceModeEnum.eIMPULSE, true);
     }
 
     @Override public void kinematicTarget(BodyHandle handle, Vector3 position, Rotation rotation) {
@@ -199,6 +329,44 @@ final class PhysXWorld implements PhysicsWorld {
                 read(hit.getPosition()).add(settings.origin()), read(hit.getNormal()), hit.getDistance()));
     }
 
+    @Override public Optional<Vector3> materialExit(RayHit entry, Vector3 direction, double limitM) {
+        Body body = body(entry.body());
+        if (Math.abs(direction.length()-1) > 1e-5 || !Double.isFinite(limitM) || limitM <= 0 || limitM > 64)
+            throw new IllegalArgumentException("Invalid material exit ray");
+        BodyState state = state(entry.body());
+        Rotation q = state.rotation();
+        Rotation inverse = new Rotation(-q.x(),-q.y(),-q.z(),q.w());
+        Vector3 start = rotate(entry.position().subtract(state.position()), inverse);
+        Vector3 localDirection = rotate(direction, inverse);
+        double inset = .00001;
+        Vector3 probe = start.add(localDirection.scale(inset));
+        for (BoxCollider box : body.definition().colliders()) if (box.part().equals(entry.part())) {
+            Vector3 relative = probe.subtract(box.offset());
+            double[] p = {relative.x(),relative.y(),relative.z()};
+            double[] d = {localDirection.x(),localDirection.y(),localDirection.z()};
+            double[] h = {box.halfExtents().x(),box.halfExtents().y(),box.halfExtents().z()};
+            double far = Double.POSITIVE_INFINITY;
+            for (int axis=0; axis<3; axis++) {
+                if (Math.abs(p[axis]) > h[axis]+.0001) return Optional.empty();
+                if (Math.abs(d[axis]) > 1e-12) far = Math.min(far, ((d[axis]>0 ? h[axis] : -h[axis])-p[axis])/d[axis]);
+            }
+            if (far > 0 && far+inset <= limitM)
+                return Optional.of(entry.position().add(direction.scale(far+inset)));
+            return Optional.empty();
+        }
+        for (TriangleMeshCollider mesh : body.definition().triangleMeshes()) if (mesh.part().equals(entry.part())) {
+            FrozenGeometry query = geometryQueries.computeIfAbsent(mesh, key -> FrozenGeometry.mesh(key.vertices(),key.triangles()));
+            double distance = query.exit(probe,localDirection,limitM);
+            return Double.isFinite(distance) ? Optional.of(entry.position().add(direction.scale(distance+inset))) : Optional.empty();
+        }
+        return Optional.empty();
+    }
+
+    private static Vector3 rotate(Vector3 v, Rotation q) {
+        Vector3 t = new Vector3(2*(q.y()*v.z()-q.z()*v.y()),2*(q.z()*v.x()-q.x()*v.z()),2*(q.x()*v.y()-q.y()*v.x()));
+        return v.add(t.scale(q.w())).add(new Vector3(q.y()*t.z()-q.z()*t.y(),q.z()*t.x()-q.x()*t.z(),q.x()*t.y()-q.y()*t.x()));
+    }
+
     @Override public int advance(double elapsedSeconds) {
         check();
         long start = System.nanoTime();
@@ -218,7 +386,8 @@ final class PhysXWorld implements PhysicsWorld {
         int dynamic = 0;
         for (Body body : bodies.values()) if (body.type() == BodyType.DYNAMIC) dynamic++;
         return new WorldStats(bodies.size(), dynamic, shapes.size(), stepper.steps(),
-                stepper.droppedSeconds(), lastAdvanceNanos, runtime.errors() - initialErrors);
+                stepper.droppedSeconds(), lastAdvanceNanos, runtime.errors() - initialErrors,
+                cookedMeshes.size(), cookedTriangles);
     }
 
     private Body body(BodyHandle handle) {
@@ -269,6 +438,14 @@ final class PhysXWorld implements PhysicsWorld {
             }
             bodies.clear();
             shapes.clear();
+            cookedMeshes.values().forEach(PxTriangleMesh::release);
+            cookedMeshes.clear();
+            geometryQueries.values().forEach(FrozenGeometry::close);
+            geometryQueries.clear();
+            cookedConvexes.values().forEach(PxConvexMesh::release);
+            cookedConvexes.clear();
+            convexUsers.clear();
+            cookedTriangles = 0;
             materials.values().forEach(PxMaterial::release);
             materials.clear();
         } finally { resources.close(); }
