@@ -14,6 +14,8 @@ in `world/data/phyworks_performance.dat`. Default: NORMAL.
 | Terrain collision cell refreshes per dimension per tick | 4 | 8 |
 | Active fragment pose updates | 4 Hz | 10 Hz |
 | Sleeping fragment pose updates | 1 Hz | 1 Hz |
+| General-fracture pieces per impact | Up to 4 | Up to 16 |
+| Refracture a detached piece | Disabled | Enabled within profile limits |
 
 Changes apply to existing scenes and bodies without replacing handles, clearing
 motion, or regenerating frozen collision assets. CUBE/MESH is a separate,
@@ -41,7 +43,16 @@ make authoritative client simulation safe. Cosmetic debris can use seeded local
 simulation; interactable, damageable debris must keep server adjudication and
 periodic corrections.
 
-ULTRA currently increases solver detail and budgets. Recursive fragment damage
-is still a separate implementation requirement (see `support-fracture.md`);
-selecting ULTRA does not imply that requirement is already complete. This table
-specifies work limits, not measured TPS/FPS improvements.
+General fracture requires an enabled MESH destruction profile with a `fracture`
+object. Its `maxPieces`, `maxGeneration`, minimum volume and energy settings can
+reduce the limits above. NORMAL fragments still fall, collide, accept impulses
+and receive impact holes; they do not split into new rigid components. ULTRA
+can replace a hit fragment with children, preserving the parent's motion and
+adding the new impact response. IDs, parent IDs, generations, geometry and poses
+remain server-owned and replicated in both modes. See
+[dynamics-fracture.md](dynamics-fracture.md).
+
+These are implementation budgets and behavior, not measured TPS/FPS gains.
+Compilation and unit tests do not establish multiplayer rendering, sustained
+shooting performance, or shader compatibility; current runtime evidence belongs
+in `verification-2026-12-03.md`.

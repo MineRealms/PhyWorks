@@ -1,6 +1,6 @@
-# Support fracture and detached bodies
+# Authored support fracture
 
-A destruction profile can define one authored support plane per mesh:
+An optional `support` object defines one failure plane for each selected mesh:
 
 ```json
 "support": {
@@ -13,28 +13,32 @@ A destruction profile can define one authored support plane per mesh:
 }
 ```
 
-Coordinates are in the frozen mesh frame. Nearby hits accumulate deposited
-energy. The native geometry kernel cuts the current damaged solid along the
-plane; fracture requires energy above both the minimum and remaining section
-area times toughness. The negative half remains anchored. The positive half
-becomes a dynamic convex rigid body, with density-derived mass, computed center
-of mass, and contact impulse. This is an authored bond approximation, not a
-finite-element stress solver or a general crack graph.
+Coordinates use the frozen mesh frame. Only contacts within `influenceM` of the
+plane accumulate deposited energy. After the impact tunnel is cut, the native
+geometry kernel splits the remaining solid at the authored plane. The bond
+breaks when accumulated energy covers both `minimumEnergyJ` and remaining
+section area multiplied by `toughnessJm2`. Both halves must satisfy the minimum
+volume. These are representative game parameters, not measured material data.
 
-The server owns physics, cuts, revisions and world saves. Compressed mesh
-snapshots include the detached surface and accumulated support damage. Saves
-also retain its world pose, linear/angular velocity and sleep state. Clients
-cache render buffers and interpolate authoritative pose updates. Render bounds
-expand through AssimpLoader's generic bounds hook.
+The negative half remains anchored. The positive half becomes a dynamic rigid
+body with density-derived mass, a computed center of mass, and the impact
+impulse applied at the contact point. A horizontal plane can leave the fragment
+resting on its stump; detachment alone does not guarantee toppling. An oblique
+plane, off-center impulse, or later impacts can change that result.
 
-Terrain collision is cached in bounded shared cells using loaded vanilla block
-collision shapes. Cells refresh incrementally after block changes. Simulation
-stops at unloaded terrain or 64 m from the owner; it does not force-load chunks.
-The fragment lifetime remains attached to its owner block/chunk.
+This authored bond is useful for predictable joints and break points. It is
+separate from general impact fracture in [dynamics-fracture.md](dynamics-fracture.md).
+When a profile defines `fracture`, that policy takes precedence over `support`.
+Support-only profiles still produce their single authored detached component;
+general fracture allows multiple pieces and ULTRA recursion.
 
-Current limits: one detached component per mesh, one convex collision hull
-(concave cavities are approximated), no recursive fragment cutting, and the
-original player cube collision remains frozen. These limits must not be confused
-with general recursive destruction. Unit/integration tests verify native split,
-off-center rotation, falling/contact/sleep, packet bounds and save restoration;
-real client rendering and multiplayer verification are separate runtime gates.
+Both paths use the shared authoritative fragment storage, poses, replication,
+and client buffer caches. Fragments have IDs, parent IDs and generations; saves
+retain their geometry and motion. Bullet queries use the damaged mesh while
+rigid-body contact uses a simplified convex hull. The original fitted player
+collision cubes remain frozen for the world session.
+
+Terrain contact uses bounded caches of loaded vanilla block collision shapes.
+The owner block/chunk controls fragment lifetime; simulation stops at unloaded
+terrain or 64 m from that owner. No chunks are force-loaded. See the general
+fracture document for the current budgets and runtime-verification limits.

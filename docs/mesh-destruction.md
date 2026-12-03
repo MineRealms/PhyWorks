@@ -28,6 +28,9 @@ An energetic projectile that transfers little energy need not break the structur
 
 ## Work Packages
 
+These are acceptance requirements. The implemented subset and runtime evidence
+are listed below; the list itself is not a claim that every requirement is done.
+
 1. **Impact query:** ordered entry/exit intersections per material region, actual
    remaining thickness, swept projectile footprint, energy and momentum accounting,
    and bounded continuation through multiple objects in one game tick.
@@ -70,9 +73,16 @@ batch queries, validated handles and deterministic release. ABI 2 adds Manifold
 3.5.4 (pinned commit ce50d78021d64507f89e8c9fc2c2e51018117857) for watertight
 solids, tapered tunnel subtraction, closed output meshes and plane splits.
 ABI 3 adds nearest-surface BVH projection and copy-on-write solid candidates.
+The current Java/JNI contract is **ABI 5**, confirmed by the fine-fixture server
+logs on both loaders. It also exposes the bounded local impact kernel and its
+energy ledger: geometry work, cohesive work, ejecta kinetic energy, heat and the
+remaining structural budget. The Java fallback uses the same bounded radial
+cohesive approximation. It does not solve a volumetric stress field.
 `MeshDamageInstance` implements asynchronous preparation and owner-thread revision
-commit/rollback; see `damage-transactions.md` for its API and remaining integration.
-It does not yet contain the complete damage/fracture pipeline above.
+commit/rollback. It is integrated with gameplay tunnel/crater candidates, support
+and cut-plane fracture, server fragment bodies, collision replacement and saved
+damage. See `damage-transactions.md` for the transaction boundary. This is an
+implemented bounded pipeline, not the complete physical model in the work packages.
 
 Keep per-object native geometry resident, run expensive topology work in
 bounded jobs, and commit the completed revision between physics steps. Retain the
@@ -84,6 +94,14 @@ when topology changes. Major pieces have server physics; tiny chips are bounded
 client effects. Do not create a network entity or rigid body per dust particle.
 
 ## Shader Integration
+
+Current ULTRA ejecta uses deterministic recipe expansion, bounded local cosmetic
+dynamics and batched faceted solids through Minecraft's ordinary entity render
+type, block texture atlas and lighting. Dust and heat-gated sparks/smoke use
+vanilla particles. NORMAL retains the smaller particle path. These paths are
+implemented and component-tested; their two-client and Iris/Oculus visual
+acceptance is still pending. No dedicated shader volume or dynamic-light result
+is established by the server checks.
 
 The local shader sources are AssimpLoader's `RocketFlow_Local` /
 `ComplementaryRocket_Local` derivatives. The existing program-provider extension is
@@ -123,13 +141,19 @@ Study those designs; do not copy restricted module implementation into PhyWorks.
 - [x] Actual TaCZ bullet ticks stop, penetrate and ricochet in isolated server checks.
 - [x] Multiple material layers and same-tick remaining-segment continuation in isolated actual TaCZ server tests.
 - [x] Server gameplay tapered entry/exit tunnel with projected interior attributes and updated native projectile collision.
-- [ ] Accumulated structural damage, detachment, angular impulse and terrain settling.
-- [ ] Damage persistence, late-join topology and multiplayer visual verification.
+- [x] Bounded accumulated support/cut-plane fracture, detachment, gravity, recursive fragment hits, blast and collision fracture in isolated real-TaCZ server checks.
+- [x] Convex-body off-center angular impulse, terrain contact and sleeping in component tests.
+- [x] Damage persistence and earlier detached-pose restart checks on both loaders; current codecs and persistence tests pass.
+- [x] NORMAL stopped-projectile crater and five metric TaCZ fixture cases on both loaders, with zero native errors.
+- [x] NeoForge/Iris singleplayer damage rendering, local debris lifetime reduction and PhyWorks Debug page display.
+- [ ] Connected multiplayer topology/pose/ejecta acceptance and late-join visual verification.
 - [ ] Shader dust/flash path plus Minecraft particle fallback verified with both loaders.
 - [ ] Completed LookDev/JSON/Java/KubeJS authoring and exported-pack acceptance scene.
 - [ ] Performance measurements under sustained shooting and fragment accumulation.
 
-The completed checks are intermediate foundations, not final acceptance.
+The completed checks are intermediate evidence, not final acceptance. The latest
+full suites contain 100 tests per version, all passing; see
+`verification-2026-12-03.md` for exact log locations and runtime limits.
 
 ## Current Component Verification
 
@@ -145,15 +169,40 @@ triangle colliders and need an authored thickness/solid for destruction.
 off-center impulse, observe rotation and falling, then check terrain contact and
 sleeping. A point cloud with no 3D volume is rejected before native cooking.
 Shared convex data is reference-counted and released when its last body is removed.
-This is not yet the structural connectivity/automatic fracture system above.
+`SupportFracture` evaluates authored support planes and remaining cap area;
+`FractureEngine` performs energy-limited plane splits with bounded piece counts
+and generations. Fragments have stable identities, server bodies, recursive
+projectile/contact/blast response and persisted poses. The dynamics server logs
+exercise these paths, while client display remains a separate acceptance gate.
+
+The local damage and fracture algorithms are engineering approximations, not
+FEM and not experimentally calibrated ballistics. The local cohesive calculation
+is bounded in radius and resolution; global fracture uses selected planes and
+authored thresholds rather than arbitrary crack propagation or a solved stress
+network. Ductile metal denting/tearing, grain-dependent fracture and cross-mesh
+structural joints are not established by these tests. Separate glass and steel
+meshes do not by themselves create a physical joint.
+
+Metric fixtures use one model metre per Minecraft block. Mass comes from closed
+material volume times density, excluding hollow air space, rather than from the
+axis-aligned bounds. The fine can is 66 mm wide with a 0.11 mm body wall and an
+approximately 14 g aluminum mass; a 1 mm steel coupon and 3 mm glass pane exercise
+thin material paths. Response depends on deposited work and momentum transfer,
+not the full incoming energy or gun category alone. The street lamp is available
+as an authoring fixture, but is not one of the five projectile cases verified here.
 
 The TaCZ adapter now measures exact box or frozen mesh thickness, spends energy
 once per layer, and reuses TaCZ's entity/block order for the remaining flight time.
 Wood/steel layers, stop and ricochet are checked using actual transformed TaCZ
 bullets, not calls to the response math alone. Real TaCZ gameplay cuts now advance
 native collider revisions, save compressed damage separately from frozen assets,
-and restore two holes after server restart on both loaders. Tracking snapshots and
-client cached-mesh replacement are implemented, but connected-client visuals,
-late join and Iris/Oculus still need runtime acceptance. Player cubes remain frozen.
-The server emits bounded material particles; shader enhancement remains open.
+and earlier create/restore checks restore two holes on both loaders. Current
+fine-fixture runs additionally verify the NORMAL stop crater preserves steel and
+both thin can walls are removed along the projectile path, then exercise pine,
+glass, steel and bottle responses. These checks do not measure realism, FPS or
+cross-client agreement. Tracking snapshots, pose interpolation, client cached-mesh
+replacement and ULTRA cosmetic recipes are implemented. NeoForge/Iris and a
+vanilla peer displayed the wood-fracture phase, and the singleplayer/Iris smoke
+passed. Complete multiplayer final-phase/late-join acceptance, Oculus and shader
+switching remain unverified. Player cubes remain the frozen source approximation.
 Configuration, limits and known gaps are documented in `destruction-profiles.md`.

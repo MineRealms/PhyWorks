@@ -10,7 +10,7 @@ the pinned development integration.
 | `PhyWorks.material(id, JSON.stringify(data))` | Contact, density, penetration and effect parameters |
 | `PhyWorks.projectile(ammoOrGunId, JSON.stringify(data))` | Mass, diameter, penetration and ricochet retention |
 | `PhyWorks.ballistics(JSON.stringify(data))` | Ballistic limits and feature flags |
-| `PhyWorks.destruction(profileId, JSON.stringify(data))` | Mesh selectors, tunnels and support bonds |
+| `PhyWorks.destruction(profileId, JSON.stringify(data))` | Mesh selectors, tunnels, support bonds and general fracture |
 | `PhyWorks.beforeImpact(id, callback)` | Bounded response adjustments on the server |
 | `PhyWorks.afterImpact(id, callback)` | Observe the finalized hit and whether destruction was queued |
 | `PhyWorks.performanceMode()` | Read the server performance policy |
@@ -39,3 +39,14 @@ Performance mode has no script binding setter or client request. Operators use
 `/phyworks performance NORMAL|ULTRA`. LookDev is display-only for that policy.
 AssimpLoader's separate `AssimpCollision` binding configures CUBE/MESH, per-mesh
 voxel sizes and inclusion/exclusion; PhyWorks consumes its frozen output.
+
+`examples/kubejs/fracture.js` registers fixed wood and a loose prop using general
+fracture settings. Its `activationEnergyJ` initiation threshold is separate from
+the `minimumEnergyJ` cost floor for each accepted section. The same JSON fields
+work in datapacks, Java registration, and KubeJS; see `dynamics-fracture.md`.
+The example also includes `loads.collisionFracture`,
+`minimumCollisionSpeedMps`, `collisionEnergyFraction`, and `blastCoupling`.
+Contact loads require ULTRA and a general fracture policy; explosion coupling
+uses a bounded radial game-work scale. These settings freeze with the profile,
+so a script reload changes pending configuration for the next world/server
+session rather than rebuilding active physical regions.
