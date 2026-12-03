@@ -20,7 +20,7 @@ public final class MeshDamageInstance implements AutoCloseable {
     }
 
     public record Revision(String sourceFingerprint, long number, SurfaceMesh surface, SolidGeometry.Mesh topology,
-                           DamageMeshCodec.Encoded encoded) { }
+                           DamageMeshCodec.Encoded encoded,double supportEnergyJ,SupportFracture.Fragment fragment) { }
     private record Prepared(SolidGeometry solid, FrozenGeometry query, Revision revision) implements AutoCloseable {
         @Override public void close() { try { query.close(); } finally { solid.close(); } }
     }
@@ -46,10 +46,14 @@ public final class MeshDamageInstance implements AutoCloseable {
 
     /** False means busy, stale revision, or exhausted budget. A bounded executor can also reject admission. */
     public synchronized boolean request(long expectedRevision, Cut cut, Executor executor) {
-        checkOwner(); checkOpen(); Objects.requireNonNull(cut); Objects.requireNonNull(executor);
+        return request(expectedRevision,Objects.requireNonNull(cut),null,executor);
+    }
+    public synchronized boolean request(long expectedRevision,Cut cut,SupportFracture.Load load,Executor executor){
+        checkOwner(); checkOpen(); Objects.requireNonNull(executor);
+        if(cut==null&&load==null)throw new IllegalArgumentException("An impact needs a cut or support load");
         if (committing || pending || ready != null || failure != null || expectedRevision != revision() || expectedRevision >= revisionLimit) return false;
         pending = true;
-        try { executor.execute(() -> prepare(expectedRevision + 1, cut, null)); }
+        try { executor.execute(() -> prepare(expectedRevision + 1, cut, load,null)); }
         catch (RejectedExecutionException rejected) { pending = false; return false; }
         catch (RuntimeException rejected) { pending = false; throw rejected; }
         return true;
@@ -60,30 +64,37 @@ public final class MeshDamageInstance implements AutoCloseable {
         if (number < 1 || number > 4096) throw new IllegalArgumentException("Invalid saved damage revision");
         if (committing || pending || ready != null || failure != null || current != null) return false;
         pending = true;
-        try { executor.execute(() -> prepare(number, null, encoded)); }
+        try { executor.execute(() -> prepare(number, null,null, encoded)); }
         catch (RejectedExecutionException rejected) { pending = false; return false; }
         catch (RuntimeException rejected) { pending = false; throw rejected; }
         return true;
     }
 
-    private void prepare(long nextRevision, Cut cut, DamageMeshCodec.Encoded restored) {
+    private void prepare(long nextRevision, Cut cut,SupportFracture.Load load, DamageMeshCodec.Encoded restored) {
         SolidGeometry candidate = null; FrozenGeometry nextQuery = null; Prepared prepared = null; Throwable error = null;
         try {
-            SolidGeometry.Mesh topology; SurfaceMesh surface;
+            SolidGeometry.Mesh topology; SurfaceMesh surface;double energy=current==null?0:current.supportEnergyJ();
+            SupportFracture.Fragment fragment=current==null?null:current.fragment();
             if (restored != null) {
                 var decoded = DamageMeshCodec.decode(restored); topology = decoded.topology(); surface = decoded.surface();
+                energy=decoded.supportEnergyJ();fragment=decoded.fragment();
                 candidate = SolidGeometry.mesh(topology.vertices(), topology.triangles());
                 if (Math.abs(candidate.volumeM3() - topology.volumeM3()) > Math.max(1e-8, topology.volumeM3() * 1e-5))
                     throw new IllegalArgumentException("Saved damage solid volume does not match its topology");
             } else {
                 if (projector == null) projector = new SurfaceProjector(original);
                 candidate = solid == null ? SolidGeometry.mesh(original.vertices(), original.triangles()) : solid.copy();
-                candidate.cutTunnel(cut.entry(), cut.exit(), cut.entryRadiusM(), cut.exitRadiusM(), cut.segments());
+                if(cut!=null)candidate.cutTunnel(cut.entry(), cut.exit(), cut.entryRadiusM(), cut.exitRadiusM(), cut.segments());
+                if(load!=null&&fragment==null&&load.bond().includes(load.contact())){
+                    energy=Math.min(1e12,energy+load.depositedJ());
+                    var split=SupportFracture.tryBreak(candidate,projector,load,energy);
+                    if(split!=null){candidate.close();candidate=split.anchored();fragment=split.fragment();}
+                }
                 topology = candidate.snapshot(); surface = projector.transfer(topology);
             }
             nextQuery = FrozenGeometry.mesh(topology.vertices(), topology.triangles());
-            var encoded = restored == null ? DamageMeshCodec.encode(topology, surface) : restored;
-            prepared = new Prepared(candidate, nextQuery, new Revision(fingerprint, nextRevision, surface, topology, encoded));
+            var encoded = restored == null ? DamageMeshCodec.encode(topology, surface,energy,fragment) : restored;
+            prepared = new Prepared(candidate, nextQuery, new Revision(fingerprint, nextRevision, surface, topology, encoded,energy,fragment));
             candidate = null; nextQuery = null;
         } catch (Throwable thrown) { error = thrown; }
         finally {

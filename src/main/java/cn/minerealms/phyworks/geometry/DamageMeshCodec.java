@@ -5,12 +5,14 @@ import java.util.Arrays;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
+import cn.minerealms.phyworks.api.Vector3;
 
 /** One bounded compressed snapshot shared by persistence and replication. Encode/decode on workers. */
 public final class DamageMeshCodec {
     public static final int MAX_ENCODED_BYTES = 8 * 1024 * 1024;
     private static final int MAGIC = 0x50574431;
-    public record Decoded(SolidGeometry.Mesh topology, SurfaceMesh surface) { }
+    private static final int MAGIC_V2=0x50574432;
+    public record Decoded(SolidGeometry.Mesh topology, SurfaceMesh surface,double supportEnergyJ,SupportFracture.Fragment fragment) { }
 
     public static final class Encoded {
         private final byte[] bytes;
@@ -28,6 +30,9 @@ public final class DamageMeshCodec {
     }
 
     public static Encoded encode(SolidGeometry.Mesh topology, SurfaceMesh surface) {
+        return encode(topology,surface,0,null);
+    }
+    public static Encoded encode(SolidGeometry.Mesh topology,SurfaceMesh surface,double supportEnergyJ,SupportFracture.Fragment fragment){
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         Deflater deflater = new Deflater(Deflater.BEST_SPEED);
         try {
@@ -39,10 +44,17 @@ public final class DamageMeshCodec {
                 }
             };
             try (var output = new DataOutputStream(new BufferedOutputStream(new DeflaterOutputStream(bounded, deflater)))) {
-                output.writeInt(MAGIC); output.writeDouble(topology.volumeM3());
+                output.writeInt(MAGIC_V2); output.writeDouble(topology.volumeM3());
                 write(output, topology.vertices()); write(output, topology.triangles());
                 write(output, surface.vertices()); write(output, surface.triangles());
                 write(output, surface.normals()); write(output, surface.texCoords()); write(output, surface.colors());
+                output.writeDouble(supportEnergyJ);output.writeBoolean(fragment!=null);
+                if(fragment!=null){
+                    var t=fragment.topology();var s=fragment.surface();output.writeDouble(t.volumeM3());
+                    write(output,t.vertices());write(output,t.triangles());write(output,s.vertices());write(output,s.triangles());
+                    write(output,s.normals());write(output,s.texCoords());write(output,s.colors());
+                    vector(output,fragment.center());vector(output,fragment.contact());vector(output,fragment.impulse());
+                }
             }
             return new Encoded(bytes.toByteArray());
         } catch (IOException error) { throw new IllegalArgumentException("Cannot encode damage snapshot", error); }
@@ -51,7 +63,7 @@ public final class DamageMeshCodec {
 
     public static Decoded decode(Encoded encoded) {
         try (var input = new DataInputStream(new BufferedInputStream(new InflaterInputStream(new ByteArrayInputStream(encoded.bytes))))) {
-            if (input.readInt() != MAGIC) throw new IOException("Unknown damage snapshot format");
+            int magic=input.readInt();if (magic != MAGIC&&magic!=MAGIC_V2) throw new IOException("Unknown damage snapshot format");
             double volume = input.readDouble();
             if (!Double.isFinite(volume) || volume <= 0 || volume > 1e12) throw new IOException("Invalid saved solid volume");
             float[] positions = floats(input, 2_250_000); int[] triangles = indices(input);
@@ -62,14 +74,27 @@ public final class DamageMeshCodec {
             int vertices = surfacePositions.length / 3;
             float[] normals = attribute(input, vertices * 3), uv = attribute(input, vertices * 2), colors = attribute(input, vertices * 4);
             SurfaceMesh surface = new SurfaceMesh(surfacePositions, surfaceTriangles, normals, uv, colors);
+            double energy=magic==MAGIC?0:input.readDouble();
+            if(!Double.isFinite(energy)||energy<0||energy>1e12)throw new IOException("Invalid accumulated support energy");
+            SupportFracture.Fragment fragment=null;
+            if(magic==MAGIC_V2&&input.readBoolean()){
+                double fragmentVolume=input.readDouble();
+                if(!Double.isFinite(fragmentVolume)||fragmentVolume<=0||fragmentVolume>1e12)throw new IOException("Invalid fragment volume");
+                float[] fv=floats(input,2_250_000);int[] ft=indices(input);new SurfaceMesh(fv,ft,null,null,null);
+                float[] sv=floats(input,2_250_000);int[] st=indices(input);int n=sv.length/3;
+                var fs=new SurfaceMesh(sv,st,attribute(input,n*3),attribute(input,n*2),attribute(input,n*4));
+                fragment=new SupportFracture.Fragment(new SolidGeometry.Mesh(fv,ft,fragmentVolume),fs,vector(input),vector(input),vector(input));
+            }
             if (input.read() != -1) throw new IOException("Trailing damage snapshot data");
-            return new Decoded(topology, surface);
+            return new Decoded(topology, surface,energy,fragment);
         } catch (IOException error) { throw new IllegalArgumentException("Invalid compressed damage snapshot", error); }
     }
 
     private static void write(DataOutputStream output, float[] values) throws IOException {
         output.writeInt(values.length); for (float value : values) output.writeFloat(value);
     }
+    private static void vector(DataOutputStream output,Vector3 value)throws IOException{output.writeDouble(value.x());output.writeDouble(value.y());output.writeDouble(value.z());}
+    private static Vector3 vector(DataInputStream input)throws IOException{return new Vector3(input.readDouble(),input.readDouble(),input.readDouble());}
     private static void write(DataOutputStream output, int[] values) throws IOException {
         output.writeInt(values.length); for (int value : values) output.writeInt(value);
     }
