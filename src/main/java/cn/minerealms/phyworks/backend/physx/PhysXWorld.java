@@ -287,13 +287,21 @@ final class PhysXWorld implements PhysicsWorld {
         PxTransform transform = body.actor().getGlobalPose();
         PxQuat q = transform.getQ();
         Vector3 velocity = Vector3.ZERO;
+        Vector3 angular=Vector3.ZERO;
         boolean sleeping = true;
         if (body.actor() instanceof PxRigidDynamic dynamic) {
             velocity = read(dynamic.getLinearVelocity());
+            angular=read(dynamic.getAngularVelocity());
             sleeping = dynamic.isSleeping();
         }
         return new BodyState(read(transform.getP()).add(settings.origin()),
-                new Rotation(q.getX(), q.getY(), q.getZ(), q.getW()), velocity, sleeping);
+                new Rotation(q.getX(), q.getY(), q.getZ(), q.getW()), velocity, sleeping,angular);
+    }
+    @Override public void velocity(BodyHandle handle,Vector3 linear,Vector3 angular,boolean sleeping){
+        Body body=body(handle);if(body.type()!=BodyType.DYNAMIC||linear.length()>10000||angular.length()>10000)throw new IllegalArgumentException("Invalid dynamic motion");
+        PxRigidDynamic dynamic=(PxRigidDynamic)body.actor();
+        write(vector,linear);dynamic.setLinearVelocity(vector);write(vector,angular);dynamic.setAngularVelocity(vector);
+        if(sleeping)dynamic.putToSleep();else dynamic.wakeUp();
     }
 
     @Override public void impulse(BodyHandle handle, Vector3 impulse) {

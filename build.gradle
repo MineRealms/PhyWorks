@@ -200,6 +200,7 @@ tasks.named('jar', Jar) {
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.withType(Test).configureEach {
+    systemProperty 'phyworks.fixtureDir',new File(assimpDirectory,'src/showcase/resources').absolutePath
     useJUnitPlatform()
     maxParallelForks = 1
     testLogging { events 'failed', 'skipped'; exceptionFormat = 'full' }

@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "meshes": ["Concrete*"],
+  "entryScale": 1,
+  "exitScale": 6,
+  "maxRadiusM": 0.25,
+  "support": {
+    "normal": [0, 1, 0],
+    "offsetM": 0.65,
+    "toughnessJm2": 40000,
+    "minimumEnergyJ": 1200,
+    "influenceM": 0.4,
+    "minVolumeM3": 0.001
+  }
+}

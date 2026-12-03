@@ -10,7 +10,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class PhysicsNetworking {
-    private static final String VERSION="2";
+    private static final String VERSION="3";
     private static final SimpleChannel CHANNEL=NetworkRegistry.ChannelBuilder.named(net.minecraft.resources.ResourceLocation.tryParse("phyworks:impacts"))
             .networkProtocolVersion(()->VERSION).clientAcceptedVersions(NetworkRegistry.acceptMissingOr(VERSION::equals))
             .serverAcceptedVersions(NetworkRegistry.acceptMissingOr(VERSION::equals)).simpleChannel();
@@ -23,23 +23,28 @@ public final class PhysicsNetworking {
                 .consumerMainThread((packet,context)->{
                     cn.minerealms.phyworks.client.DamageClient.receive(packet);context.get().setPacketHandled(true);
                 }).add();
+        CHANNEL.messageBuilder(FragmentPosePacket.class,2,NetworkDirection.PLAY_TO_CLIENT).encoder(FragmentPosePacket::encode).decoder(FragmentPosePacket::decode)
+                .consumerMainThread((packet,context)->{cn.minerealms.phyworks.client.DamageClient.pose(packet);context.get().setPacketHandled(true);}).add();
     }
     private static void send(ServerPlayer player,ImpactPacket packet){
         if(CHANNEL.isRemotePresent(player.connection.connection))CHANNEL.send(PacketDistributor.PLAYER.with(()->player),packet);
     }
     public static boolean supportsDamage(ServerPlayer player){return CHANNEL.isRemotePresent(player.connection.connection);}
     public static void sendDamage(ServerPlayer player,DamagePacket packet){if(supportsDamage(player))CHANNEL.send(PacketDistributor.PLAYER.with(()->player),packet);}
+    public static void sendPose(ServerPlayer player,FragmentPosePacket packet){if(supportsDamage(player))CHANNEL.send(PacketDistributor.PLAYER.with(()->player),packet);}
 //?}
 //? if neoforge {
 /*public final class PhysicsNetworking {
     @net.neoforged.fml.common.EventBusSubscriber(modid="phyworks",bus=net.neoforged.fml.common.EventBusSubscriber.Bus.MOD)
     public static final class Registration {
         @net.neoforged.bus.api.SubscribeEvent public static void register(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event){
-            var registrar=event.registrar("2").optional();
+            var registrar=event.registrar("3").optional();
             registrar.playToClient(ImpactPacket.TYPE,ImpactPacket.STREAM_CODEC,
                     (packet,context)->context.enqueueWork(()->cn.minerealms.phyworks.client.ImpactClientEffects.receive(packet)));
             registrar.playToClient(DamagePacket.TYPE,DamagePacket.STREAM_CODEC,
                     (packet,context)->context.enqueueWork(()->cn.minerealms.phyworks.client.DamageClient.receive(packet)));
+            registrar.playToClient(FragmentPosePacket.TYPE,FragmentPosePacket.STREAM_CODEC,
+                    (packet,context)->context.enqueueWork(()->cn.minerealms.phyworks.client.DamageClient.pose(packet)));
         }
     }
     public static void register(){}
@@ -48,6 +53,7 @@ public final class PhysicsNetworking {
     }
     public static boolean supportsDamage(ServerPlayer player){return player.connection.hasChannel(DamagePacket.TYPE);}
     public static void sendDamage(ServerPlayer player,DamagePacket packet){if(supportsDamage(player))net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,packet);}
+    public static void sendPose(ServerPlayer player,FragmentPosePacket packet){if(player.connection.hasChannel(FragmentPosePacket.TYPE))net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,packet);}
 *///?}
     private static long sent;
     public static void broadcast(ServerLevel level,ImpactPacket packet){

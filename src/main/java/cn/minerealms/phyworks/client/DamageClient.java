@@ -44,12 +44,16 @@ public final class DamageClient {
                     var latest=LATEST.get(key);
                     if(session==epoch && level==Minecraft.getInstance().level && latest!=null
                             && latest.transferId().equals(packet.transferId())){
-                        if(AssimpDamageClient.accept(packet,decoded.surface()))APPLIED.put(key,packet.revision());
+                        if(AssimpDamageClient.accept(packet,decoded))APPLIED.put(key,packet.revision());
                         LATEST.remove(key);
                     }
                 });
             }catch(RuntimeException failure){PhyWorks.LOGGER.warn("Cannot decode server damage snapshot {}",packet.transferId(),failure);}
         }); }catch(RejectedExecutionException busy){LATEST.remove(key);PhyWorks.LOGGER.warn("Damage snapshot decoder queue is full; waiting for a tracking refresh");}
+    }
+    public static void pose(FragmentPosePacket packet){
+        tick();var world=Minecraft.getInstance().level;
+        if(world!=null&&world.dimension().location().equals(packet.dimension())&&ModList.get().isLoaded("assimploader"))AssimpDamageClient.pose(packet);
     }
 
     public static void tick(){

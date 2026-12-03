@@ -72,6 +72,7 @@ public final class ServerPhysics {
         if (world == null) return;
         try {
             world.advance(0.05);
+            if(ModList.get().isLoaded("assimploader"))AssimpCollisionBridge.afterStep(level,world);
             DebugDemo.tick(level, world);
             if (debug && level.getGameTime() % 200 == 0) {
                 PhyWorks.LOGGER.info("world={} stats={}", level.dimension().location(), world.stats());

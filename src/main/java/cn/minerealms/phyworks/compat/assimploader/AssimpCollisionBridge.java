@@ -14,6 +14,9 @@ import cn.minerealms.phyworks.ballistics.ProjectileSpec;
 import cn.minerealms.phyworks.minecraft.DestructionProfiles;
 import cn.minerealms.phyworks.minecraft.DamageWorldData;
 import cn.minerealms.phyworks.network.DamageReplication;
+import cn.minerealms.phyworks.network.FragmentPosePacket;
+import cn.minerealms.phyworks.network.PhysicsNetworking;
+import cn.minerealms.phyworks.minecraft.FragmentTerrain;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -39,10 +42,12 @@ public final class AssimpCollisionBridge {
     public record Exit(Vector3 point, double thickness, boolean wholeCompound, boolean found) { }
     private record Attached(UUID token, ResourceLocation profile, BodyHandle body) { }
     private record DamageKey(BlockPos position, String part) { }
+    private record QueuedImpact(MeshDamageInstance.Cut cut,SupportFracture.Load load){}
     private static final class DamageTarget {
         final MeshDamageInstance instance;final MeshCollisionPhysicsMesh source;final UUID persistentId;
-        final ResourceLocation profile;final String fingerprint;final ArrayDeque<MeshDamageInstance.Cut> cuts=new ArrayDeque<>();
+        final ResourceLocation profile;final String fingerprint;final ArrayDeque<QueuedImpact> cuts=new ArrayDeque<>();
         DamageMeshCodec.Encoded restore;long restoreRevision;long runtimeBytes;boolean failed;
+        BodyHandle fragmentBody;BodyState fragmentPose;boolean fragmentInstalled;
         DamageTarget(MeshDamageInstance instance,MeshCollisionPhysicsMesh source,UUID persistentId,ResourceLocation profile,String fingerprint){
             this.instance=instance;this.source=source;this.persistentId=persistentId;this.profile=profile;this.fingerprint=fingerprint;
         }
@@ -304,12 +309,13 @@ public final class AssimpCollisionBridge {
     /** Generic projectile adapter entry. No TaCZ types or entity references are retained in jobs. */
     public static boolean impact(ServerLevel level,RayHit hit,Vector3 exit,ProjectileSpec projectile,ImpactSolver.Result result){
         State state=STATES.get(level);BlockPos pos=position(level,hit.body());
-        if(state==null||pos==null||result.response()!=ImpactSolver.Response.PENETRATE||!NativeGeometry.available())return false;
+        if(state==null||pos==null||result.response()==ImpactSolver.Response.RICOCHET||!NativeGeometry.available())return false;
         Attached attached=state.bodies.get(pos);Shapes shapes=state.shapes.get(attached.profile());
         var policy=DestructionProfiles.resolve(attached.profile().toString());
         var source=shapes.sources().get(hit.part());
         double deposited=result.incomingEnergyJ()-result.remainingEnergyJ();
         if(!policy.enabled()||source==null||!policy.includes(source.mesh())||deposited<policy.minDepositedEnergyJ())return false;
+        if(result.response()!=ImpactSolver.Response.PENETRATE&&policy.support()==null)return false;
         DamageKey key=new DamageKey(pos,hit.part());DamageTarget target=state.damage.get(key);
         if(target==null){
             var asset=MeshCollisionWorldData.get(level).asset(attached.profile());
@@ -322,7 +328,9 @@ public final class AssimpCollisionBridge {
         Vector3 origin=new Vector3(pos.getX()+.5,pos.getY(),pos.getZ()+.5);
         double entryRadius=Math.min(policy.maxRadiusM(),Math.max(.001,projectile.diameterM()*.5*policy.entryScale()));
         double exitRadius=Math.min(policy.maxRadiusM(),entryRadius*(1+hit.material().spallFactor()*policy.exitScale()));
-        target.cuts.add(new MeshDamageInstance.Cut(hit.position().subtract(origin),exit.subtract(origin),entryRadius,exitRadius,policy.segments()));
+        var cut=result.response()==ImpactSolver.Response.PENETRATE?new MeshDamageInstance.Cut(hit.position().subtract(origin),exit.subtract(origin),entryRadius,exitRadius,policy.segments()):null;
+        var load=policy.support()==null?null:new SupportFracture.Load(policy.support(),deposited,hit.position().subtract(origin),result.impulseNs());
+        target.cuts.add(new QueuedImpact(cut,load));
         return true;
     }
 
@@ -348,7 +356,7 @@ public final class AssimpCollisionBridge {
             var source=shapes.sources().get(entry.part());if(source==null)continue;
             var key=new DamageKey(instance.position(),entry.part());
             var target=createDamage(state,key,source,instance.persistentId(),instance.profile(),asset.fingerprint(),4096);
-            if(target!=null){target.restore=entry.encoded();target.restoreRevision=entry.revision();}
+            if(target!=null){target.restore=entry.encoded();target.restoreRevision=entry.revision();target.fragmentPose=entry.fragmentPose();}
         }
     }
 
@@ -361,7 +369,7 @@ public final class AssimpCollisionBridge {
                 if(admitted<2&&!target.instance.busy()){
                     if(target.restore!=null){
                         if(target.instance.restore(target.restoreRevision,target.restore,DAMAGE_WORKERS)){target.restore=null;admitted++;}
-                    } else if(!target.cuts.isEmpty()&&target.instance.request(target.instance.revision(),target.cuts.peek(),DAMAGE_WORKERS)){
+                    } else if(!target.cuts.isEmpty()&&target.instance.request(target.instance.revision(),target.cuts.peek().cut(),target.cuts.peek().load(),DAMAGE_WORKERS)){
                         target.cuts.remove();admitted++;
                     }
                 }
@@ -371,6 +379,9 @@ public final class AssimpCollisionBridge {
                         key.position(),key.part(),target.instance.revision(),failure);
             }
         }
+        List<Vector3> centers=new ArrayList<>();
+        for(var target:state.damage.values())if(target.fragmentBody!=null)centers.add(ServerPhysics.world(level).state(target.fragmentBody).position());
+        FragmentTerrain.update(level,ServerPhysics.world(level),centers);
         DamageReplication.tick(level);
     }
 
@@ -378,11 +389,11 @@ public final class AssimpCollisionBridge {
         Attached attached=state.bodies.get(key.position());
         if(attached==null||!target.persistentId.equals(state.identities.get(key.position())))throw new IllegalStateException("Damage owner unloaded");
         var saved=DamageWorldData.get(level);
-        var savedEntry=new DamageWorldData.Entry(key.position(),target.persistentId,target.profile.toString(),target.fingerprint,key.part(),revision.number(),revision.encoded());
+        var savedEntry=new DamageWorldData.Entry(key.position(),target.persistentId,target.profile.toString(),target.fingerprint,key.part(),revision.number(),revision.encoded(),target.fragmentPose);
         saved.checkCapacity(savedEntry);
         var snapshot=new DamageReplication.Snapshot(key.position(),target.persistentId,target.profile.toString(),target.fingerprint,key.part(),
                 target.source.mesh(),target.source.node(),target.source.sourceMaterial(),revision.number(),revision.encoded());
-        long newBytes=revision.surface().byteSize()+revision.topology().byteSize()+revision.encoded().size();
+        long newBytes=revision.surface().byteSize()+revision.topology().byteSize()+revision.encoded().size()+(revision.fragment()==null?0:revision.fragment().byteSize());
         if(state.damageBytes-target.runtimeBytes+newBytes>128L*1024*1024)throw new IllegalStateException("Active damage geometry budget exceeded");
         Shapes original=state.shapes.get(attached.profile());
         List<TriangleMeshCollider> meshes=new ArrayList<>(state.damagedColliders.getOrDefault(key.position(),original.meshes()));
@@ -395,7 +406,25 @@ public final class AssimpCollisionBridge {
         PhysicsWorld world=ServerPhysics.world(level);BlockPos pos=key.position();
         BodyHandle next=world.addBody(new BodyDefinition(BodyType.STATIC,new Vector3(pos.getX()+.5,pos.getY(),pos.getZ()+.5),Rotation.IDENTITY,
                 original.boxes(),meshes,SurfaceMaterial.DEFAULT,1));
-        try{world.removeBody(attached.body());}catch(RuntimeException|LinkageError failure){world.removeBody(next);throw failure;}
+        BodyHandle fragment=null;
+        try{
+            if(revision.fragment()!=null&&!target.fragmentInstalled){
+                var piece=revision.fragment();Vector3 origin=new Vector3(pos.getX()+.5,pos.getY(),pos.getZ()+.5);
+                BodyState pose=target.fragmentPose;
+                Vector3 center=pose==null?origin.add(piece.center()):pose.position();
+                var material=meshes.stream().filter(m->m.part().equals(key.part())).findFirst().orElseThrow().material();
+                float mass=(float)Math.max(.0001,Math.min(1e8,piece.topology().volumeM3()*material.densityKgM3()));
+                fragment=world.addBody(new BodyDefinition(BodyType.DYNAMIC,center,pose==null?Rotation.IDENTITY:pose.rotation(),List.of(),List.of(),
+                        List.of(new ConvexMeshCollider(key.part(),material,SupportFracture.convexPoints(piece))),material.contact(),mass));
+                if(pose==null)world.impulseAt(fragment,origin.add(piece.contact()),piece.impulse());
+                else world.velocity(fragment,pose.velocity(),pose.angularVelocity(),pose.sleeping());
+            }
+            world.removeBody(attached.body());
+        }catch(RuntimeException|LinkageError failure){if(fragment!=null)world.removeBody(fragment);world.removeBody(next);throw failure;}
+        if(fragment!=null){target.fragmentBody=fragment;target.fragmentInstalled=true;target.fragmentPose=world.state(fragment);
+            savedEntry=new DamageWorldData.Entry(pos,target.persistentId,target.profile.toString(),target.fingerprint,key.part(),revision.number(),revision.encoded(),target.fragmentPose);
+            PhyWorks.LOGGER.info("Detached Mesh support: position={}, part={}, revision={}, volumeM3={}, center={}, impulseNs={}",pos,key.part(),revision.number(),revision.fragment().topology().volumeM3(),target.fragmentPose.position(),revision.fragment().impulse());
+        }
         state.positions.remove(attached.body());state.positions.put(next,pos);
         state.bodies.put(pos,new Attached(attached.token(),attached.profile(),next));state.damagedColliders.put(pos,List.copyOf(meshes));
         saved.put(savedEntry);
@@ -408,7 +437,9 @@ public final class AssimpCollisionBridge {
     private static void retireDamage(ServerLevel level,State state,BlockPos position){
         var iterator=state.damage.entrySet().iterator();UUID identity=state.identities.get(position);
         while(iterator.hasNext()){var entry=iterator.next();if(entry.getKey().position().equals(position)){
-            entry.getValue().instance.close();state.damageBytes-=entry.getValue().source.byteSize()+entry.getValue().runtimeBytes;iterator.remove();
+            var target=entry.getValue();if(target.fragmentBody!=null){var world=ServerPhysics.world(level);
+                DamageWorldData.get(level).pose(position,target.persistentId,entry.getKey().part(),world.state(target.fragmentBody));world.removeBody(target.fragmentBody);}
+            target.instance.close();state.damageBytes-=target.source.byteSize()+target.runtimeBytes;iterator.remove();
         }}
         state.damagedColliders.remove(position);
         if(identity!=null){
@@ -422,6 +453,31 @@ public final class AssimpCollisionBridge {
     public static long damageRevision(ServerLevel level,BlockPos pos,String part){
         var state=STATES.get(level);if(state==null)return 0;var target=state.damage.get(new DamageKey(pos,part));return target==null?0:target.instance.revision();
     }
+    public static BodyState fragmentState(ServerLevel level,BlockPos pos,String part){
+        var state=STATES.get(level);if(state==null)return null;var target=state.damage.get(new DamageKey(pos,part));return target==null?null:target.fragmentPose;
+    }
+    public static void afterStep(ServerLevel level,PhysicsWorld world){
+        var state=STATES.get(level);if(state==null)return;int sent=0;
+        for(var entry:state.damage.entrySet()){
+            var target=entry.getValue();if(!target.fragmentInstalled)continue;
+            if(target.fragmentBody!=null){
+                var pose=world.state(target.fragmentBody);Vector3 origin=new Vector3(entry.getKey().position().getX()+.5,entry.getKey().position().getY(),entry.getKey().position().getZ()+.5);
+                BlockPos at=BlockPos.containing(pose.position().x(),pose.position().y(),pose.position().z());
+                if(pose.position().subtract(origin).length()>64||!level.hasChunkAt(at)){
+                    world.removeBody(target.fragmentBody);target.fragmentBody=null;
+                    var prior=target.fragmentPose;target.fragmentPose=new BodyState(prior.position(),prior.rotation(),Vector3.ZERO,true,Vector3.ZERO);
+                }else target.fragmentPose=pose;
+            }
+            if(target.fragmentPose==null)continue;
+            if(level.getGameTime()%20==0)DamageWorldData.get(level).pose(entry.getKey().position(),target.persistentId,entry.getKey().part(),target.fragmentPose);
+            int period=target.fragmentPose.sleeping()?20:2;
+            if(level.getGameTime()%period!=Math.floorMod(entry.getKey().hashCode(),period))continue;
+            var packet=new FragmentPosePacket(level.dimension().location(),entry.getKey().position(),target.persistentId,entry.getKey().part(),target.instance.revision(),level.getGameTime(),target.fragmentPose);
+            for(var player:level.getChunkSource().chunkMap.getPlayers(new net.minecraft.world.level.ChunkPos(entry.getKey().position()),false)){
+                if(sent++>=128)break;PhysicsNetworking.sendPose(player,packet);
+            }
+        }
+    }
 
     public static String status(ServerLevel level) {
         State state = STATES.get(level);
@@ -432,7 +488,15 @@ public final class AssimpCollisionBridge {
 
     /** Scene teardown owns native handles; discard bridge metadata before closing that scene. */
     public static void unload(ServerLevel level) {
-        State state=STATES.remove(level);if(state!=null){state.damage.values().forEach(d->d.instance.close());state.shapes.values().forEach(Shapes::close);}
+        State state=STATES.remove(level);if(state!=null){
+            var world=ServerPhysics.existingWorld(level);
+            for(var entry:state.damage.entrySet()){
+                var target=entry.getValue();if(target.fragmentBody!=null&&world!=null)DamageWorldData.get(level).pose(entry.getKey().position(),target.persistentId,entry.getKey().part(),world.state(target.fragmentBody));
+                target.instance.close();
+            }
+            if(world!=null)FragmentTerrain.unload(level,world);
+            state.shapes.values().forEach(Shapes::close);
+        }
         DamageReplication.unload(level);
     }
     public static void stop() { for(var level:STATES.keySet().toArray(ServerLevel[]::new))unload(level);smokeRequested = false; smokePosition = null; smokeRemoving = false; }

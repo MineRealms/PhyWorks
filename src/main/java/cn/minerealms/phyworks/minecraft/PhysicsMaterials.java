@@ -37,6 +37,7 @@ public final class PhysicsMaterials {
         next.put("phyworks:glass", preset("phyworks:glass", .5f, .4f, .05f, 2500, 6000, 50, .3f, 14, .04f, 120, PhysicsMaterial.ImpactEffect.GLASS));
         next.put("phyworks:concrete", preset("phyworks:concrete", .8f, .65f, .02f, 2400, 100, 30, 1.5f, 18, .45f, 500, PhysicsMaterial.ImpactEffect.STONE));
         next.put("phyworks:wood", preset("phyworks:wood", .7f, .55f, .08f, 700, 20, 10, .35f, 10, .12f, 90, PhysicsMaterial.ImpactEffect.WOOD));
+        next.put("phyworks:aluminum",preset("phyworks:aluminum",.6f,.4f,.1f,2700,180,95,.65f,18,.2f,60,PhysicsMaterial.ImpactEffect.SPARKS));
         return Map.copyOf(next);
     }
 

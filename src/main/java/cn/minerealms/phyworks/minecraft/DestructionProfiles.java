@@ -7,11 +7,16 @@ import net.minecraft.server.MinecraftServer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
+import cn.minerealms.phyworks.api.Vector3;
+import cn.minerealms.phyworks.geometry.SupportFracture;
 
 /** Opt-in destruction policy per collision profile. Rules freeze at world start alongside geometry. */
 public final class DestructionProfiles {
     public record Policy(boolean enabled, List<String> meshes, double minDepositedEnergyJ, double entryScale,
-                         double exitScale, double maxRadiusM, int segments, int maxRevisions, int maxPendingCuts) {
+                         double exitScale, double maxRadiusM, int segments, int maxRevisions, int maxPendingCuts,SupportFracture.Bond support) {
+        public Policy(boolean enabled,List<String> meshes,double minDepositedEnergyJ,double entryScale,double exitScale,double maxRadiusM,int segments,int maxRevisions,int maxPendingCuts){
+            this(enabled,meshes,minDepositedEnergyJ,entryScale,exitScale,maxRadiusM,segments,maxRevisions,maxPendingCuts,null);
+        }
         public Policy {
             meshes = List.copyOf(meshes);
             if (meshes.isEmpty() || meshes.size() > 64 || meshes.stream().anyMatch(s -> s.isEmpty() || s.length() > 256)
@@ -63,7 +68,7 @@ public final class DestructionProfiles {
 
     public static Policy parse(JsonObject json) {
         for (String key : json.keySet()) if (!List.of("enabled", "meshes", "minDepositedEnergyJ", "entryScale", "exitScale", "maxRadiusM",
-                "segments", "maxRevisions", "maxPendingCuts").contains(key)) throw new IllegalArgumentException("Unknown destruction field: " + key);
+                "segments", "maxRevisions", "maxPendingCuts","support").contains(key)) throw new IllegalArgumentException("Unknown destruction field: " + key);
         List<String> meshes = new ArrayList<>();
         if (json.has("meshes")) for (var item : json.getAsJsonArray("meshes")) {
             if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Mesh selectors must be strings");
@@ -75,7 +80,17 @@ public final class DestructionProfiles {
             enabled = json.get("enabled").getAsBoolean();
         }
         return new Policy(enabled, meshes, value(json,"minDepositedEnergyJ",1),value(json,"entryScale",1),value(json,"exitScale",4),
-                value(json,"maxRadiusM",.25),integer(json,"segments",16),integer(json,"maxRevisions",256),integer(json,"maxPendingCuts",16));
+                value(json,"maxRadiusM",.25),integer(json,"segments",16),integer(json,"maxRevisions",256),integer(json,"maxPendingCuts",16),
+                json.has("support")?support(json.getAsJsonObject("support")):null);
+    }
+    private static SupportFracture.Bond support(JsonObject json){
+        for(String field:json.keySet())if(!List.of("normal","offsetM","toughnessJm2","minimumEnergyJ","influenceM","minVolumeM3").contains(field))
+            throw new IllegalArgumentException("Unknown support field: "+field);
+        var array=json.getAsJsonArray("normal");if(array==null||array.size()!=3)throw new IllegalArgumentException("Support normal needs 3 numbers");
+        Vector3 normal=new Vector3(array.get(0).getAsDouble(),array.get(1).getAsDouble(),array.get(2).getAsDouble());
+        if(normal.length()<1e-6)throw new IllegalArgumentException("Support normal cannot be zero");
+        return new SupportFracture.Bond(normal.scale(1/normal.length()),value(json,"offsetM",0),value(json,"toughnessJm2",10000),
+                value(json,"minimumEnergyJ",250),value(json,"influenceM",.5),value(json,"minVolumeM3",.00001));
     }
     private static double value(JsonObject json,String name,double fallback) {
         if (!json.has(name)) return fallback;

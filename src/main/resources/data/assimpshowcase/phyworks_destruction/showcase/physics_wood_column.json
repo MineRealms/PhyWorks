@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "meshes": ["Wood*"],
+  "entryScale": 1,
+  "exitScale": 4,
+  "maxRadiusM": 0.2,
+  "support": {
+    "normal": [0, 1, 0],
+    "offsetM": 0.65,
+    "toughnessJm2": 12000,
+    "minimumEnergyJ": 500,
+    "influenceM": 0.4,
+    "minVolumeM3": 0.001
+  }
+}
