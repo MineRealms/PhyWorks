@@ -35,4 +35,13 @@ class ImpactSolverTest {
             assertTrue(result.remainingEnergyJ()<=previous);previous=result.remainingEnergyJ();v=result.velocityMps();
         }
     }
+    @Test void thinOrOverpoweredPlateDoesNotBounceJustBecauseTheAngleMatches(){
+        var v=new Vector3(400,-30,0);var n=new Vector3(0,1,0);
+        assertEquals(ImpactSolver.Response.PENETRATE,ImpactSolver.solve(BULLET,material(500),v,n,.00001,SETTINGS).response());
+        assertEquals(ImpactSolver.Response.PENETRATE,ImpactSolver.solve(BULLET,material(500),v.scale(10),n,.02,SETTINGS).response());
+        var result=ImpactSolver.solve(BULLET,material(500),v,n,.02,SETTINGS);
+        assertTrue(result.velocityMps().y()/result.velocityMps().x()<30.0/400);
+        assertEquals(result.remainingEnergyJ(),.5*BULLET.massKg()*result.velocityMps().length()*result.velocityMps().length(),1e-6);
+        assertEquals(v.subtract(result.velocityMps()).scale(BULLET.massKg()),result.impulseNs());
+    }
 }

@@ -29,10 +29,22 @@ public final class ImpactSolver {
         double area = Math.PI * projectile.diameterM() * projectile.diameterM() * .25;
         double resistance = Math.max(0, material.yieldStrengthMPa()) * 1e6 * area * pathThicknessM
                 * material.penetrationResistance() * settings.resistanceScale() / projectile.penetrationFactor();
-        if (settings.ricochet() && material.hardnessMPa() > 0 && grazingDegrees < material.ricochetAngleDegrees()
+        double normalSpeed=-dot*speed;
+        double normalEnergy=.5*projectile.massKg()*normalSpeed*normalSpeed;
+        double contactDepth=Math.min(projectile.diameterM()*.5,pathThicknessM*(-dot));
+        double normalWork=Math.min(material.hardnessMPa(),material.yieldStrengthMPa())*1e6*area*contactDepth
+                *material.penetrationResistance()*settings.resistanceScale()/projectile.penetrationFactor();
+        if (settings.ricochet() && normalEnergy<normalWork && material.hardnessMPa() > 0 && grazingDegrees < material.ricochetAngleDegrees()
                 && projectile.ricochetRetention() > 0) {
-            double remaining = energy * projectile.ricochetRetention();
-            Vector3 outgoing = direction.subtract(n.scale(2 * dot)).scale(Math.sqrt(2 * remaining / projectile.massKg()));
+            Vector3 tangent=velocityMps.add(n.scale(normalSpeed));double tangentialSpeed=tangent.length();
+            double restitution=material.contact().restitution();
+            double frictionLoss=material.contact().dynamicFriction()*(1+restitution)*normalSpeed;
+            Vector3 outgoing=tangentialSpeed<1e-8?Vector3.ZERO:tangent.scale(Math.max(0,tangentialSpeed-frictionLoss)/tangentialSpeed);
+            outgoing=outgoing.add(n.scale(restitution*normalSpeed));
+            double remaining=.5*projectile.massKg()*outgoing.length()*outgoing.length();
+            double limit=energy*projectile.ricochetRetention();
+            if(remaining>limit){outgoing=outgoing.scale(Math.sqrt(limit/remaining));remaining=limit;}
+            if(remaining<=settings.minEnergyJ())return result(Response.STOP,projectile,velocityMps,Vector3.ZERO,energy,0,resistance);
             return result(Response.RICOCHET, projectile, velocityMps, outgoing, energy, remaining, resistance);
         }
         if (settings.penetration() && energy - resistance > settings.minEnergyJ()) {
