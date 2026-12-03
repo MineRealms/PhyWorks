@@ -7,10 +7,12 @@ Dates: 2026-12-02 to 2026-12-03, Asia/Shanghai.
 
 ### Current Extension Checks
 
-Both targets now pass 21 JUnit tests with 0 failures, 0 errors and 0 skipped
+Both targets now pass 25 JUnit tests with 0 failures, 0 errors and 0 skipped
 cases. This includes native static meshes/material identity/cache sharing,
 dynamic convex fragment contact and sleeping, off-center angular impulse,
 material box exits, owned C++ solid JNI, packet codecs and glTF roundtrip.
+New checks cover surface UV/color projection, closed tunnel normals, asynchronous
+damage candidates, installation rollback and callback reentrancy protection.
 `buildAndCollect` and release-native checks pass on both targets.
 
 The actual TaCZ server test passes on Forge 1.20.1 and NeoForge 1.21.1:
@@ -27,12 +29,21 @@ been exercised by this harness. It has no connected client.
 The Assimp dedicated-server check verifies MESH and CUBE together, glass/steel
 submesh rays, two instances sharing cooked data and complete instance removal.
 
-CMake/CTest passes for the owned C++ ABI 2. The native solid test checks a tapered
+CMake/CTest passes for the owned C++ ABI 3. The native solid test checks a tapered
 through hole, a closed-mesh roundtrip, unchanged neighboring material,
 volume-conserving plane splits, rejected invalid operations and accumulated cuts.
 A small Release sample of 32 cuts took 177,379 microseconds with 2188 final
 triangles. This is not a server/client benchmark, and topology operations are not
-yet scheduled into gameplay jobs.
+yet attached automatically to gameplay instances. `MeshDamageInstance` now
+provides the explicit background-job and owner-thread commit boundary.
+
+After the attribute/transaction changes, both releaseNativeSmoke targets load ABI 3
+from their packaged artifacts. The NeoForge Assimp bridge check was rerun after
+triangle cache reference counting: shared source meshes stay resident until the
+last instance is removed, then cookedMeshes and cookedTriangles both return to zero.
+AssimpLoader's generated static meshes, replacement hook and per-mesh buffer
+retirement compile and pass tests on both targets; shader-pack visuals have not
+been exercised in a connected client.
 
 ### Foundation Baseline
 

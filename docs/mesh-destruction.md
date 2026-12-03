@@ -69,6 +69,9 @@ The current kernel contains immutable BVHs, mesh exits, compound interval union,
 batch queries, validated handles and deterministic release. ABI 2 adds Manifold
 3.5.4 (pinned commit ce50d78021d64507f89e8c9fc2c2e51018117857) for watertight
 solids, tapered tunnel subtraction, closed output meshes and plane splits.
+ABI 3 adds nearest-surface BVH projection and copy-on-write solid candidates.
+`MeshDamageInstance` implements asynchronous preparation and owner-thread revision
+commit/rollback; see `damage-transactions.md` for its API and remaining integration.
 It does not yet contain the complete damage/fracture pipeline above.
 
 Keep per-object native geometry resident, run expensive topology work in

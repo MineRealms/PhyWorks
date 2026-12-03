@@ -27,6 +27,8 @@ does not automatically replace a Showcase model.
 
 The install callback owns rollback for external side effects. This primitive
 cannot retract sent packets or arbitrary script mutations. Publish after validation.
+Installation callbacks cannot reenter commit, close the instance, or admit another
+cut before the candidate is committed. This prevents jobs reading stale geometry.
 
 ## Attributes and Budgets
 

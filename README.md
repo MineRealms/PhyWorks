@@ -13,7 +13,7 @@
 - 可选 AssimpLoader 桥接：每个 profile 独立选择 `CUBE` 或 `MESH`，原始静态子网格按材质键接入 PhysX；同 profile 实例复用烹制缓存，卸载实例时移除刚体。
 - 数据包/Java/KubeJS 配置物理材料和弹丸参数；射线命中返回子网格及完整物理材料，盒体和三角网格可查询材料出口。
 - 可选 TaCZ 动能弹适配：停止、贯穿、跳弹、每 tick 有限次剩余线段续行；保留原有可取消事件和实体命中顺序。爆炸弹仍交给 TaCZ 自己处理。
-- 自有 C++ 几何模块：不可变 BVH、批量厚度查询、盒体并集出口；固定 Manifold 3.5.4 后实现闭合 Mesh 锥形孔减法、断面分割。`SolidGeometry` 目前是独立基础 API，尚未自动改写游戏实例。
+- 自有 C++ 几何模块：不可变 BVH、批量厚度查询、盒体并集出口；固定 Manifold 3.5.4 后实现闭合 Mesh 锥形孔减法、断面分割。ABI 3 增加最近表面属性投影；`MeshDamageInstance` 支持后台候选生成、revision 提交与失败回滚，尚未自动改写游戏实例。线程与接入约束见 [损伤事务](docs/damage-transactions.md)。
 - LookDev 扩展：Collision、Materials、Ballistics、Debug 面板，预览缓存、原始 glTF 几何和服务端数据包导出；原版粒子按材质和耗散能量生成，受每维度每 tick 预算限制。
 
 ## 游戏内诊断
