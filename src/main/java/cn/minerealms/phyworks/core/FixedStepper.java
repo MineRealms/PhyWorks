@@ -2,13 +2,17 @@ package cn.minerealms.phyworks.core;
 
 /** Caps catch-up work while preserving the fractional step remainder. */
 public final class FixedStepper {
-    private final double step;
-    private final int maxSteps;
+    private double step;
+    private int maxSteps;
     private double accumulated;
     private double dropped;
     private long steps;
 
     public FixedStepper(double step, int maxSteps) {
+        configure(step,maxSteps);
+    }
+
+    public void configure(double step,int maxSteps) {
         if (!Double.isFinite(step) || step <= 0 || maxSteps < 1) throw new IllegalArgumentException();
         this.step = step;
         this.maxSteps = maxSteps;

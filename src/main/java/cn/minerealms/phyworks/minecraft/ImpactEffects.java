@@ -34,8 +34,12 @@ public final class ImpactEffects {
             default -> ParticleTypes.SMOKE;
         };
         Vector3 location = point.add(normal.scale(.015));
-        level.sendParticles(particle, location.x(),location.y(),location.z(),count,.025,.025,.025,
-                Math.min(.12,.015+Math.sqrt(deposited)*.001));
+        double speed=Math.min(.12,.015+Math.sqrt(deposited)*.001);
+        var packet=new cn.minerealms.phyworks.network.ImpactEffectPacket(level.dimension().location(),point,normal,material.impactEffect(),count,speed,level.random.nextLong());
+        for(var player:level.players())if(player.distanceToSqr(point.x(),point.y(),point.z())<=96*96){
+            if(!cn.minerealms.phyworks.network.PhysicsNetworking.sendEffect(player,packet))
+                level.sendParticles(player,particle,false,location.x(),location.y(),location.z(),count,.025,.025,.025,speed);
+        }
     }
 
     public static void clear() { BUDGETS.clear(); }

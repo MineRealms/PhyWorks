@@ -326,6 +326,8 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
         @Override public String title(){return "Debug";}
         @Override public void build(Inspector ui){
             var context=ui.context();JsonObject data=config(context);
+            ui.label("Server performance: "+ClientPerformance.modeLabel());
+            ui.select("Local impact effects",List.of("FULL","REDUCED","MINIMAL"),ClientPerformance.effects().name(),ClientPerformance::effects);
             ui.toggle("Show collision geometry",()->bool(data,"debugEnabled",false),()->edit(context,d->{d.addProperty("debugEnabled",!bool(d,"debugEnabled",false));return d;}));
             ui.toggle("Draw profile shapes",()->bool(data,"drawCollision",false),()->edit(context,d->{d.addProperty("drawCollision",!bool(d,"drawCollision",false));return d;}));
             ui.select("Line budget",List.of("256","1024","4096"),Integer.toString(integer(data,"debugBudget",1024)),value->edit(context,d->{d.addProperty("debugBudget",Integer.parseInt(value));return d;}));

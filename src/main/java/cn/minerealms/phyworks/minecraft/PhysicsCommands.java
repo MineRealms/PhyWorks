@@ -15,6 +15,9 @@ final class PhysicsCommands {
     static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("phyworks").requires(source -> source.hasPermission(2))
                 .then(Commands.literal("status").executes(context -> run(context.getSource(), () -> ServerPhysics.status())))
+                .then(Commands.literal("performance").executes(context->run(context.getSource(),()->"PhyWorks performance="+ServerPhysics.performance()))
+                        .then(Commands.literal("NORMAL").executes(context->run(context.getSource(),()->ServerPhysics.performance(cn.minerealms.phyworks.api.PerformanceMode.NORMAL))))
+                        .then(Commands.literal("ULTRA").executes(context->run(context.getSource(),()->ServerPhysics.performance(cn.minerealms.phyworks.api.PerformanceMode.ULTRA)))))
                 .then(Commands.literal("models").executes(context -> run(context.getSource(), () ->
                         ServerPhysics.models(context.getSource().getLevel()))))
                 .then(Commands.literal("ballistics").executes(context -> run(context.getSource(), () ->

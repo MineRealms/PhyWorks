@@ -30,6 +30,8 @@ final class PhysXWorld implements PhysicsWorld {
     private final UUID id = UUID.randomUUID();
     private final WorldSettings settings;
     private final FixedStepper stepper;
+    private double fixedStepSeconds;
+    private PerformanceMode performance;
     private final NativeResources resources = new NativeResources();
     private final Map<Long, Body> bodies = new LinkedHashMap<>();
     private final Map<Long, ShapeOwner> shapes = new HashMap<>();
@@ -60,6 +62,7 @@ final class PhysXWorld implements PhysicsWorld {
     PhysXWorld(WorldSettings settings) {
         this.settings = Objects.requireNonNull(settings);
         stepper = new FixedStepper(settings.fixedStepSeconds(), settings.maxSubsteps());
+        fixedStepSeconds=settings.fixedStepSeconds();
         runtime = PhysXRuntime.acquire();
         resources.onClose(() -> PhysXRuntime.release(runtime));
         initialErrors = runtime.errors();
@@ -162,6 +165,7 @@ final class PhysXWorld implements PhysicsWorld {
                 }
                 dynamic.setLinearDamping(0.05f);
                 dynamic.setAngularDamping(0.1f);
+                if(performance!=null)dynamic.setSolverIterationCounts(performance.positionIterations(),performance.velocityIterations());
                 if (definition.type() == BodyType.KINEMATIC) dynamic.setRigidBodyFlag(PxRigidBodyFlagEnum.eKINEMATIC, true);
                 else dynamic.setRigidBodyFlag(PxRigidBodyFlagEnum.eENABLE_SPECULATIVE_CCD, true);
             }
@@ -392,13 +396,20 @@ final class PhysXWorld implements PhysicsWorld {
         return v.add(t.scale(q.w())).add(new Vector3(q.y()*t.z()-q.z()*t.y(),q.z()*t.x()-q.x()*t.z(),q.x()*t.y()-q.y()*t.x()));
     }
 
+    @Override public void performance(PerformanceMode mode) {
+        check();Objects.requireNonNull(mode);
+        for(var body:bodies.values())if(body.actor() instanceof PxRigidDynamic dynamic)
+            dynamic.setSolverIterationCounts(mode.positionIterations(),mode.velocityIterations());
+        performance=mode;fixedStepSeconds=mode.fixedStepSeconds();stepper.configure(fixedStepSeconds,mode.maxSubsteps());
+    }
+
     @Override public int advance(double elapsedSeconds) {
         check();
         long start = System.nanoTime();
         try {
             return stepper.advance(elapsedSeconds, () -> {
                 if (!bodies.isEmpty()) {
-                    if (!scene.simulate((float) settings.fixedStepSeconds()) || !scene.fetchResults(true)) {
+                    if (!scene.simulate((float) fixedStepSeconds) || !scene.fetchResults(true)) {
                         throw new IllegalStateException("PhysX simulation failed");
                     }
                 }

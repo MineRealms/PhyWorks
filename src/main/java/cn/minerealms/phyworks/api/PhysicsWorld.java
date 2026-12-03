@@ -15,6 +15,8 @@ public interface PhysicsWorld extends AutoCloseable {
     Optional<RayHit> raycast(Vector3 start, Vector3 end);
     /** Exact local material exit when this backend owns the shape; empty means use the caller's open-surface policy. */
     default Optional<Vector3> materialExit(RayHit entry, Vector3 direction, double limitM) { return Optional.empty(); }
+    /** Change integration quality without replacing bodies or resetting their motion. */
+    void performance(PerformanceMode mode);
     int advance(double elapsedSeconds);
     WorldStats stats();
     @Override void close();

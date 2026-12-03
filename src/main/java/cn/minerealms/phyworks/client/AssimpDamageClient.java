@@ -38,7 +38,7 @@ public final class AssimpDamageClient {
     }
     private static final Map<Key,ObjectState> OBJECTS=new LinkedHashMap<>();
     private record PoseKey(Key owner,String part){}
-    private static final class Motion {FragmentPosePacket latest;BodyState previous;long received;}
+    private static final class Motion {FragmentPosePacket latest;BodyState previous;long received;long intervalNanos=100_000_000L;}
     private static final Map<PoseKey,Motion> MOTION=new LinkedHashMap<>();
     private static final long MAX_BYTES=64L*1024*1024;
     private static long bytes;
@@ -91,6 +91,9 @@ public final class AssimpDamageClient {
         if(state.parts.isEmpty())OBJECTS.remove(key);
     }
     public static void prune(Level world){
+        long now=System.nanoTime();
+        MOTION.entrySet().removeIf(e->!world.hasChunkAt(BlockPos.of(e.getKey().owner().position()))
+                ||!OBJECTS.containsKey(e.getKey().owner())&&now-e.getValue().received>10_000_000_000L);
         for(var key:List.copyOf(OBJECTS.keySet())){
             BlockPos position=BlockPos.of(key.position());var entity=world.getBlockEntity(position);
             boolean expired=OBJECTS.get(key).parts.values().stream().allMatch(p->world.getGameTime()-p.receivedAt>100);
@@ -105,12 +108,13 @@ public final class AssimpDamageClient {
         PoseKey key=new PoseKey(new Key(packet.owner().asLong(),packet.identity()),packet.part());Motion motion=MOTION.get(key);
         if(motion!=null&&(motion.latest.revision()>packet.revision()||motion.latest.revision()==packet.revision()&&motion.latest.tick()>=packet.tick()))return;
         if(motion==null){if(MOTION.size()>=128)return;motion=new Motion();MOTION.put(key,motion);}
+        if(motion.latest!=null)motion.intervalNanos=Math.max(50_000_000L,Math.min(1_000_000_000L,(packet.tick()-motion.latest.tick())*50_000_000L));
         motion.previous=motion.latest==null?packet.state():motion.latest.state();motion.latest=packet;motion.received=System.nanoTime();
     }
     private static BodyState pose(Part part,BlockPos position,UUID identity){
         Motion motion=MOTION.get(new PoseKey(new Key(position.asLong(),identity),part.header.part()));
         if(motion==null||motion.latest.revision()!=part.header.revision())return new BodyState(new Vector3(position.getX()+.5,position.getY(),position.getZ()+.5).add(part.fragment.center()),Rotation.IDENTITY,Vector3.ZERO,true);
-        double alpha=Math.min(1,Math.max(0,(System.nanoTime()-motion.received)/100_000_000.0));
+        double alpha=Math.min(1,Math.max(0,(System.nanoTime()-motion.received)/(double)motion.intervalNanos));
         var a=motion.previous;var b=motion.latest.state();Vector3 point=a.position().scale(1-alpha).add(b.position().scale(alpha));
         Quaternionf rotation=new Quaternionf(a.rotation().x(),a.rotation().y(),a.rotation().z(),a.rotation().w()).slerp(new Quaternionf(b.rotation().x(),b.rotation().y(),b.rotation().z(),b.rotation().w()),(float)alpha).normalize();
         return new BodyState(point,new Rotation(rotation.x,rotation.y,rotation.z,rotation.w),b.velocity(),b.sleeping());

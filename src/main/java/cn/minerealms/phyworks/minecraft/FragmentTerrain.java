@@ -23,7 +23,7 @@ public final class FragmentTerrain {
             if(entry.getValue().body()!=null)world.removeBody(entry.getValue().body());old.remove();}}
         List<Cell> order=new ArrayList<>(wanted);if(order.isEmpty())return;
         // New cells take priority; existing cells rotate so sleeping fragments still observe terrain edits.
-        List<Cell> missing=order.stream().filter(c->!state.cells.containsKey(c)).toList();int budget=8;
+        List<Cell> missing=order.stream().filter(c->!state.cells.containsKey(c)).toList();int budget=ServerPhysics.performance().terrainCellsPerTick();
         for(Cell cell:missing){if(budget--<=0)break;refresh(level,world,state,cell);}
         while(budget-->0){refresh(level,world,state,order.get(Math.floorMod(state.cursor++,order.size())));}
     }

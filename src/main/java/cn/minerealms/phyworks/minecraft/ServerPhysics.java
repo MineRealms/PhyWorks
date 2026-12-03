@@ -19,9 +19,11 @@ public final class ServerPhysics {
     private static MinecraftServer server;
     private static String unavailable = "Server has not started";
     private static boolean debug;
+    private static PerformanceMode performance=PerformanceMode.NORMAL;
 
     public static void start(MinecraftServer activeServer) {
         server = activeServer;
+        performance=PerformanceWorldData.get(activeServer).mode();
         cn.minerealms.phyworks.network.PhysicsNetworking.reset();
         PhyWorks.LOGGER.info("PhyWorks geometry: {}",cn.minerealms.phyworks.geometry.NativeGeometry.status());
         PhysicsMaterials.start(activeServer);
@@ -36,7 +38,7 @@ public final class ServerPhysics {
         try (PhysicsWorld probe = BACKEND.createWorld(WorldSettings.defaults())) {
             probe.stats();
             unavailable = null;
-            PhyWorks.LOGGER.info("Server physics ready: backend={}, fixedStep=1/60s, maxSubsteps=4", BACKEND.id());
+            PhyWorks.LOGGER.info("Server physics ready: backend={}, performance={}, solverHz={}", BACKEND.id(),performance,performance.hz());
         } catch (RuntimeException | LinkageError e) {
             unavailable = "Native initialization failed: " + e.getClass().getSimpleName();
             PhyWorks.LOGGER.error("PhysX initialization failed on {}/{}; simulation disabled",
@@ -51,8 +53,10 @@ public final class ServerPhysics {
         return WORLDS.computeIfAbsent(level, key -> {
             var spawn = key.getSharedSpawnPos();
             WorldSettings d = WorldSettings.defaults();
-            return BACKEND.createWorld(new WorldSettings(new Vector3(spawn.getX(), spawn.getY(), spawn.getZ()),
+            PhysicsWorld world=BACKEND.createWorld(new WorldSettings(new Vector3(spawn.getX(), spawn.getY(), spawn.getZ()),
                     d.gravity(), d.fixedStepSeconds(), d.maxSubsteps(), d.maxBodies(), d.maxShapes()));
+            try{world.performance(performance);return world;}
+            catch(RuntimeException|LinkageError failure){world.close();throw failure;}
         });
     }
 
@@ -120,8 +124,23 @@ public final class ServerPhysics {
     }
 
     public static String status() { return (unavailable == null ? "PhysX 5.2.1 ready; scenes=" + WORLDS.size() : unavailable)
+            + "; performance="+performance+"; solverHz="+performance.hz()
             + "; geometry="+cn.minerealms.phyworks.geometry.NativeGeometry.status(); }
     public static boolean available() { return unavailable == null; }
+    public static PerformanceMode performance(){return performance;}
+    static String performance(PerformanceMode mode){
+        if(server==null||!server.isSameThread())throw new IllegalStateException("Performance changes require the server thread");
+        PerformanceMode previous=performance;
+        try{for(var world:WORLDS.values())world.performance(mode);}
+        catch(RuntimeException|LinkageError failure){
+            for(var world:WORLDS.values())try{world.performance(previous);}catch(RuntimeException|LinkageError rollback){failure.addSuppressed(rollback);}
+            throw failure;
+        }
+        performance=mode;PerformanceWorldData.get(server).mode(mode);
+        for(var player:server.getPlayerList().getPlayers())cn.minerealms.phyworks.network.PhysicsNetworking.sendPerformance(player,mode);
+        PhyWorks.LOGGER.info("Server performance changed: {} -> {}, solverHz={}",previous,mode,mode.hz());
+        return "PhyWorks performance="+mode+", solver="+mode.hz()+" Hz (saved for all dimensions)";
+    }
     public static PhysicsWorld existingWorld(ServerLevel level) { checkThread(level); return WORLDS.get(level); }
     static String models(ServerLevel level) {
         return ModList.get().isLoaded("assimploader") ? AssimpCollisionBridge.status(level) : "AssimpLoader is not installed";

@@ -70,6 +70,10 @@ public final class ServerEvents {
         ServerPhysics.stop();
     }
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) { PhysicsCommands.register(event.getDispatcher()); }
+    @SubscribeEvent public static void joined(net.minecraftforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event){
+        if(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
+            cn.minerealms.phyworks.network.PhysicsNetworking.sendPerformance(player,ServerPhysics.performance());
+    }
 
     private static void tickLevel(ServerLevel level) {
         ServerPhysics.tick(level);
@@ -77,7 +81,7 @@ public final class ServerEvents {
         if (level == smokeLevel && ++smokeTicks >= 80) {
             try {
                 var world = ServerPhysics.world(level);
-                if (world.stats().steps() < 240) throw new IllegalStateException("Missing server physics ticks");
+                if (world.stats().steps() < ServerPhysics.performance().hz()*4L) throw new IllegalStateException("Missing server physics ticks");
                 PhyWorks.LOGGER.info("PHYWORKS_SERVER_TICK_PASS state={} stats={}", DebugDemo.verify(level, world), world.stats());
             } catch (RuntimeException | LinkageError e) {
                 PhyWorks.LOGGER.error("PHYWORKS_SMOKE_FAIL", e);

@@ -365,8 +365,8 @@ public final class AssimpCollisionBridge {
         for(var entry:state.damage.entrySet()){
             var key=entry.getKey();var target=entry.getValue();if(target.failed)continue;
             try {
-                if(commits<2&&target.instance.commitReady(revision->installDamage(level,state,key,target,revision)))commits++;
-                if(admitted<2&&!target.instance.busy()){
+                if(commits<ServerPhysics.performance().damageJobsPerTick()&&target.instance.commitReady(revision->installDamage(level,state,key,target,revision)))commits++;
+                if(admitted<ServerPhysics.performance().damageJobsPerTick()&&!target.instance.busy()){
                     if(target.restore!=null){
                         if(target.instance.restore(target.restoreRevision,target.restore,DAMAGE_WORKERS)){target.restore=null;admitted++;}
                     } else if(!target.cuts.isEmpty()&&target.instance.request(target.instance.revision(),target.cuts.peek().cut(),target.cuts.peek().load(),DAMAGE_WORKERS)){
@@ -470,7 +470,7 @@ public final class AssimpCollisionBridge {
             }
             if(target.fragmentPose==null)continue;
             if(level.getGameTime()%20==0)DamageWorldData.get(level).pose(entry.getKey().position(),target.persistentId,entry.getKey().part(),target.fragmentPose);
-            int period=target.fragmentPose.sleeping()?20:2;
+            int period=target.fragmentPose.sleeping()?20:ServerPhysics.performance().posePeriodTicks();
             if(level.getGameTime()%period!=Math.floorMod(entry.getKey().hashCode(),period))continue;
             var packet=new FragmentPosePacket(level.dimension().location(),entry.getKey().position(),target.persistentId,entry.getKey().part(),target.instance.revision(),level.getGameTime(),target.fragmentPose);
             for(var player:level.getChunkSource().chunkMap.getPlayers(new net.minecraft.world.level.ChunkPos(entry.getKey().position()),false)){

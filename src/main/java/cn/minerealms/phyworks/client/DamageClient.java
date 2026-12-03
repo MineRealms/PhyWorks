@@ -57,6 +57,7 @@ public final class DamageClient {
     }
 
     public static void tick(){
+        ClientPerformance.tick();
         var current=Minecraft.getInstance().level;
         if(current!=level){level=current;epoch++;ASSEMBLER.clear();LATEST.clear();APPLIED.clear();if(ModList.get().isLoaded("assimploader"))AssimpDamageClient.clear();}
         ASSEMBLER.expire(System.nanoTime());
