@@ -54,6 +54,13 @@ public final class DamageWorldData extends SavedData {
         if(changed)setDirty();
     }
     public long byteSize(){return bytes;}
+    public void remove(BlockPos position,UUID identity){
+        var iterator=entries.values().iterator();boolean changed=false;
+        while(iterator.hasNext()){var entry=iterator.next();if(entry.position().equals(position)&&entry.instanceId().equals(identity)){
+            bytes-=entry.encoded().size();iterator.remove();changed=true;
+        }}
+        if(changed)setDirty();
+    }
     public int size(){return entries.size();}
     private static Key key(Entry e){return new Key(e.position().asLong(),e.instanceId(),e.part());}
     public static DamageWorldData load(CompoundTag root) {

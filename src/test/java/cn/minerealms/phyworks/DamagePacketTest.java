@@ -24,6 +24,8 @@ class DamagePacketTest {
         }finally{buffer.release();}
         assertThrows(IllegalArgumentException.class,()->packet(UUID.randomUUID(),UUID.randomUUID(),1,1,50000,"hash"));
         assertThrows(IllegalArgumentException.class,()->packet(UUID.randomUUID(),UUID.randomUUID(),0,0,100,"hash"));
+        assertThrows(IllegalArgumentException.class,()->new DamageReplication.Snapshot(new BlockPos(1,2,3),UUID.randomUUID(),"test:wood","hash",
+                "wood","invalid\nmesh","node","material",1,new cn.minerealms.phyworks.geometry.DamageMeshCodec.Encoded(new byte[]{1})));
     }
     @Test void assemblyIsOrderedBoundedExpiresAndRejectsMetadataChanges(){
         var assembler=new DamageAssembler();UUID id=UUID.randomUUID(),transfer=UUID.randomUUID();

@@ -35,6 +35,8 @@ class DamagePersistenceTest {
         assertEquals(2,loaded.at(pos,id).size());assertEquals(0,loaded.at(pos,UUID.randomUUID()).size());
         assertEquals("source-a",loaded.at(pos,id).get(0).fingerprint());assertEquals(data.byteSize(),loaded.byteSize());
         loaded.pruneOtherInstances(pos,UUID.randomUUID());assertEquals(0,loaded.size());assertEquals(0,loaded.byteSize());
+        data.remove(pos,UUID.randomUUID());assertEquals(2,data.size());
+        data.remove(pos,id);assertEquals(0,data.size());assertEquals(0,data.byteSize());
     }
     @Test void destructionIsOptInAndSelectorsAndNumericBudgetsAreStrict() {
         assertFalse(DestructionProfiles.parse(JsonParser.parseString("{}").getAsJsonObject()).enabled());

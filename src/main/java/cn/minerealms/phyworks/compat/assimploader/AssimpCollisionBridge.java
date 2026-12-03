@@ -13,7 +13,6 @@ import cn.minerealms.phyworks.ballistics.ImpactSolver;
 import cn.minerealms.phyworks.ballistics.ProjectileSpec;
 import cn.minerealms.phyworks.minecraft.DestructionProfiles;
 import cn.minerealms.phyworks.minecraft.DamageWorldData;
-import cn.minerealms.phyworks.network.DamagePacket;
 import cn.minerealms.phyworks.network.DamageReplication;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.BlockPos;
@@ -317,7 +316,9 @@ public final class AssimpCollisionBridge {
             target=createDamage(state,key,source,state.identities.get(pos),attached.profile(),asset.fingerprint(),policy.maxRevisions());
             if(target==null)return false;
         }
-        if(target.failed||target.cuts.size()>=policy.maxPendingCuts()||target.instance.revision()+target.cuts.size()>=policy.maxRevisions())return false;
+        long scheduled=Math.max(target.instance.revision(),target.restoreRevision)+target.cuts.size();
+        if(target.instance.busy()&&target.instance.revision()>=target.restoreRevision)scheduled++;
+        if(target.failed||target.cuts.size()>=policy.maxPendingCuts()||scheduled>=policy.maxRevisions())return false;
         Vector3 origin=new Vector3(pos.getX()+.5,pos.getY(),pos.getZ()+.5);
         double entryRadius=Math.min(policy.maxRadiusM(),Math.max(.001,projectile.diameterM()*.5*policy.entryScale()));
         double exitRadius=Math.min(policy.maxRadiusM(),entryRadius*(1+hit.material().spallFactor()*policy.exitScale()));
@@ -379,6 +380,8 @@ public final class AssimpCollisionBridge {
         var saved=DamageWorldData.get(level);
         var savedEntry=new DamageWorldData.Entry(key.position(),target.persistentId,target.profile.toString(),target.fingerprint,key.part(),revision.number(),revision.encoded());
         saved.checkCapacity(savedEntry);
+        var snapshot=new DamageReplication.Snapshot(key.position(),target.persistentId,target.profile.toString(),target.fingerprint,key.part(),
+                target.source.mesh(),target.source.node(),target.source.sourceMaterial(),revision.number(),revision.encoded());
         long newBytes=revision.surface().byteSize()+revision.topology().byteSize()+revision.encoded().size();
         if(state.damageBytes-target.runtimeBytes+newBytes>128L*1024*1024)throw new IllegalStateException("Active damage geometry budget exceeded");
         Shapes original=state.shapes.get(attached.profile());
@@ -397,8 +400,7 @@ public final class AssimpCollisionBridge {
         state.bodies.put(pos,new Attached(attached.token(),attached.profile(),next));state.damagedColliders.put(pos,List.copyOf(meshes));
         saved.put(savedEntry);
         state.damageBytes+=newBytes-target.runtimeBytes;target.runtimeBytes=newBytes;
-        DamageReplication.publish(level,new DamageReplication.Snapshot(pos,target.persistentId,target.profile.toString(),target.fingerprint,key.part(),
-                target.source.mesh(),target.source.node(),target.source.sourceMaterial(),revision.number(),revision.encoded()));
+        DamageReplication.publish(level,snapshot);
         PhyWorks.LOGGER.info("Committed Mesh damage: dimension={}, position={}, part={}, revision={}, triangles={}, compressedBytes={}",
                 level.dimension().location(),pos,key.part(),revision.number(),topology.triangleCount(),revision.encoded().size());
     }
@@ -409,7 +411,12 @@ public final class AssimpCollisionBridge {
             entry.getValue().instance.close();state.damageBytes-=entry.getValue().source.byteSize()+entry.getValue().runtimeBytes;iterator.remove();
         }}
         state.damagedColliders.remove(position);
-        if(identity!=null)DamageReplication.remove(level,position,identity);
+        if(identity!=null){
+            DamageReplication.remove(level,position,identity);
+            // An unloaded chunk retains damage; an actually removed/replaced owner does not.
+            if(level.hasChunkAt(position)&&(!(level.getBlockEntity(position) instanceof ModelInstanceIdentity owner)||!identity.equals(owner.modelInstanceId())))
+                DamageWorldData.get(level).remove(position,identity);
+        }
     }
 
     public static long damageRevision(ServerLevel level,BlockPos pos,String part){

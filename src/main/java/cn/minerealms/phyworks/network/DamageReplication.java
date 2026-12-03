@@ -10,7 +10,14 @@ import java.util.*;
 /** Chunk-tracking snapshots with a shared send budget; snapshots retain compressed immutable bytes. */
 public final class DamageReplication {
     public record Snapshot(BlockPos position,UUID identity,String profile,String fingerprint,String part,String mesh,String node,
-                           String sourceMaterial,long revision,DamageMeshCodec.Encoded encoded) { }
+                           String sourceMaterial,long revision,DamageMeshCodec.Encoded encoded) {
+        public Snapshot {
+            Objects.requireNonNull(position);Objects.requireNonNull(identity);Objects.requireNonNull(encoded);
+            DamagePacket.validateMetadata(profile,fingerprint,part,mesh,node,sourceMaterial);
+            if(revision<1||revision>4096)throw new IllegalArgumentException("Invalid damage revision");
+            position=position.immutable();
+        }
+    }
     private record Key(long position,UUID identity,String part) { }
     private static final class Transfer {
         final Snapshot snapshot;final UUID id=UUID.randomUUID();int offset;

@@ -28,10 +28,13 @@ public record DamagePacket(ResourceLocation dimension, BlockPos position, UUID i
                 || offset<0 || offset>totalBytes || offset%CHUNK_BYTES!=0 || data.length!=Math.min(CHUNK_BYTES,totalBytes-offset)
                 || revision==0 && (totalBytes!=0 || offset!=0) || revision>0 && (totalBytes==0 || data.length==0))
             throw new IllegalArgumentException("Invalid damage snapshot fragment");
+        validateMetadata(profile,fingerprint,part,mesh,node,sourceMaterial);
+        position=position.immutable();data=data.clone();
+    }
+    public static void validateMetadata(String profile,String fingerprint,String part,String mesh,String node,String sourceMaterial){
         for(String value:new String[]{profile,fingerprint,part,mesh,node,sourceMaterial})
             if(value==null || value.length()>256 || value.chars().anyMatch(c->c<32)) throw new IllegalArgumentException("Invalid damage metadata");
         if(profile.isEmpty() || fingerprint.isEmpty() || part.isEmpty()) throw new IllegalArgumentException("Missing damage source identity");
-        position=position.immutable();data=data.clone();
     }
     @Override public byte[] data(){return data.clone();}
     public int chunkSize(){return data.length;}

@@ -207,9 +207,14 @@ tasks.withType(Test).configureEach {
 }
 
 tasks.named('runServer') {
-    if (project.hasProperty('serverSmoke') || project.hasProperty('serverAssimpSmoke') || project.hasProperty('serverTaczSmoke')) {
+    if (project.hasProperty('serverSmoke') || project.hasProperty('serverAssimpSmoke') || project.hasProperty('serverTaczSmoke') || project.hasProperty('serverDamageSmoke')) {
         doLast {
             def log = new File(serverDirectory, 'logs/latest.log').getText('UTF-8')
+            if(project.hasProperty('serverDamageSmoke')) {
+                def phase=(project.findProperty('damageSmokePhase') ?: 'create').toString().toUpperCase(java.util.Locale.ROOT)
+                if(!log.contains('PHYWORKS_DAMAGE_'+phase+'_PASS') || log.contains('PHYWORKS_DAMAGE_FAIL'))
+                    throw new GradleException('PhyWorks Mesh damage smoke failed; inspect ' + serverDirectory + '/logs/latest.log')
+            }
             if (project.hasProperty('serverTaczSmoke') && (!log.contains('PHYWORKS_TACZ_PASS') || log.contains('PHYWORKS_TACZ_FAIL')))
                 throw new GradleException('PhyWorks TaCZ smoke failed; inspect ' + serverDirectory + '/logs/latest.log')
             if (project.hasProperty('serverSmoke') && (!log.contains('PHYWORKS_SMOKE_PASS') || !log.contains('PHYWORKS_SERVER_TICK_PASS')
