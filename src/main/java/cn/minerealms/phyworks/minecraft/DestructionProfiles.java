@@ -1,0 +1,94 @@
+package cn.minerealms.phyworks.minecraft;
+
+import cn.minerealms.phyworks.PhyWorks;
+import com.google.gson.*;
+import net.minecraft.server.MinecraftServer;
+
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.regex.Pattern;
+
+/** Opt-in destruction policy per collision profile. Rules freeze at world start alongside geometry. */
+public final class DestructionProfiles {
+    public record Policy(boolean enabled, List<String> meshes, double minDepositedEnergyJ, double entryScale,
+                         double exitScale, double maxRadiusM, int segments, int maxRevisions, int maxPendingCuts) {
+        public Policy {
+            meshes = List.copyOf(meshes);
+            if (meshes.isEmpty() || meshes.size() > 64 || meshes.stream().anyMatch(s -> s.isEmpty() || s.length() > 256)
+                    || !Double.isFinite(minDepositedEnergyJ) || minDepositedEnergyJ < 0 || minDepositedEnergyJ > 1e9
+                    || !Double.isFinite(entryScale) || entryScale < .1 || entryScale > 100
+                    || !Double.isFinite(exitScale) || exitScale < 0 || exitScale > 100
+                    || !Double.isFinite(maxRadiusM) || maxRadiusM < .001 || maxRadiusM > 1
+                    || segments < 8 || segments > 64 || maxRevisions < 1 || maxRevisions > 4096
+                    || maxPendingCuts < 1 || maxPendingCuts > 64) throw new IllegalArgumentException("Invalid destruction policy");
+        }
+        public boolean includes(String mesh) {
+            for (String glob : meshes) if (Pattern.matches("\\Q" + glob.replace("*", "\\E.*\\Q") + "\\E", mesh)) return true;
+            return false;
+        }
+    }
+    public static final Policy DISABLED = new Policy(false, List.of("*"), 1, 1, 4, .25, 16, 256, 16);
+    private static final Map<String, Policy> JAVA = new LinkedHashMap<>();
+    private static Map<String, Policy> active = Map.of();
+
+    /** Java/KubeJS startup registration. Datapack definitions override this on the next server start. */
+    public static synchronized void register(String collisionProfile, String json) {
+        validId(collisionProfile);
+        if (json == null || json.length() > 65_536 || JAVA.size() >= 256 && !JAVA.containsKey(collisionProfile))
+            throw new IllegalArgumentException("Destruction profile budget exceeded");
+        JAVA.put(collisionProfile, parse(JsonParser.parseString(json).getAsJsonObject()));
+    }
+    public static synchronized void register(String collisionProfile, Policy policy) {
+        validId(collisionProfile); Objects.requireNonNull(policy);
+        if (JAVA.size() >= 256 && !JAVA.containsKey(collisionProfile)) throw new IllegalArgumentException("Too many destruction profiles");
+        JAVA.put(collisionProfile, policy);
+    }
+    static synchronized void start(MinecraftServer server) {
+        Map<String, Policy> next = new LinkedHashMap<>(JAVA);
+        server.getResourceManager().listResources("phyworks_destruction", key -> key.getPath().endsWith(".json"))
+                .entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparing(Object::toString))).limit(256).forEach(entry -> {
+                    String path = entry.getKey().getPath();
+                    String id = entry.getKey().getNamespace() + ":" + path.substring("phyworks_destruction/".length(), path.length() - 5);
+                    try (var input = entry.getValue().open()) {
+                        byte[] bytes = input.readNBytes(65_537);
+                        if (bytes.length > 65_536 || next.size() >= 256 && !next.containsKey(id)) throw new IllegalArgumentException("Destruction profile budget exceeded");
+                        next.put(id, parse(JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject()));
+                    } catch (Exception error) { PhyWorks.LOGGER.error("Invalid destruction policy {}", id, error); }
+                });
+        active = Map.copyOf(next);
+        PhyWorks.LOGGER.info("Frozen destruction profiles: {} configured, {} enabled", active.size(), active.values().stream().filter(Policy::enabled).count());
+    }
+    public static Policy resolve(String id) { return active.getOrDefault(id, DISABLED); }
+    static void stop() { active = Map.of(); }
+
+    public static Policy parse(JsonObject json) {
+        for (String key : json.keySet()) if (!List.of("enabled", "meshes", "minDepositedEnergyJ", "entryScale", "exitScale", "maxRadiusM",
+                "segments", "maxRevisions", "maxPendingCuts").contains(key)) throw new IllegalArgumentException("Unknown destruction field: " + key);
+        List<String> meshes = new ArrayList<>();
+        if (json.has("meshes")) for (var item : json.getAsJsonArray("meshes")) {
+            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Mesh selectors must be strings");
+            meshes.add(item.getAsString());
+        } else meshes.add("*");
+        boolean enabled = false;
+        if (json.has("enabled")) {
+            if (!json.get("enabled").isJsonPrimitive() || !json.getAsJsonPrimitive("enabled").isBoolean()) throw new IllegalArgumentException("enabled must be boolean");
+            enabled = json.get("enabled").getAsBoolean();
+        }
+        return new Policy(enabled, meshes, value(json,"minDepositedEnergyJ",1),value(json,"entryScale",1),value(json,"exitScale",4),
+                value(json,"maxRadiusM",.25),integer(json,"segments",16),integer(json,"maxRevisions",256),integer(json,"maxPendingCuts",16));
+    }
+    private static double value(JsonObject json,String name,double fallback) {
+        if (!json.has(name)) return fallback;
+        if (!json.get(name).isJsonPrimitive() || !json.getAsJsonPrimitive(name).isNumber()) throw new IllegalArgumentException(name+" must be numeric");
+        return json.get(name).getAsDouble();
+    }
+    private static int integer(JsonObject json,String name,int fallback) {
+        double value=value(json,name,fallback);
+        if (!Double.isFinite(value) || value != Math.rint(value) || value<Integer.MIN_VALUE || value>Integer.MAX_VALUE) throw new IllegalArgumentException(name+" must be an integer");
+        return (int)value;
+    }
+    private static void validId(String id) {
+        if (id==null || id.length()>256 || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) throw new IllegalArgumentException("Invalid collision profile ID");
+    }
+    private DestructionProfiles() { }
+}

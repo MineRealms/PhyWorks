@@ -19,7 +19,8 @@ public final class MeshDamageInstance implements AutoCloseable {
         }
     }
 
-    public record Revision(String sourceFingerprint, long number, SurfaceMesh surface, SolidGeometry.Mesh topology) { }
+    public record Revision(String sourceFingerprint, long number, SurfaceMesh surface, SolidGeometry.Mesh topology,
+                           DamageMeshCodec.Encoded encoded) { }
     private record Prepared(SolidGeometry solid, FrozenGeometry query, Revision revision) implements AutoCloseable {
         @Override public void close() { try { query.close(); } finally { solid.close(); } }
     }
@@ -48,22 +49,41 @@ public final class MeshDamageInstance implements AutoCloseable {
         checkOwner(); checkOpen(); Objects.requireNonNull(cut); Objects.requireNonNull(executor);
         if (committing || pending || ready != null || failure != null || expectedRevision != revision() || expectedRevision >= revisionLimit) return false;
         pending = true;
-        try { executor.execute(() -> prepare(expectedRevision + 1, cut)); }
+        try { executor.execute(() -> prepare(expectedRevision + 1, cut, null)); }
         catch (RejectedExecutionException rejected) { pending = false; return false; }
         catch (RuntimeException rejected) { pending = false; throw rejected; }
         return true;
     }
 
-    private void prepare(long nextRevision, Cut cut) {
+    public synchronized boolean restore(long number, DamageMeshCodec.Encoded encoded, Executor executor) {
+        checkOwner(); checkOpen(); Objects.requireNonNull(encoded); Objects.requireNonNull(executor);
+        if (number < 1 || number > 4096) throw new IllegalArgumentException("Invalid saved damage revision");
+        if (committing || pending || ready != null || failure != null || current != null) return false;
+        pending = true;
+        try { executor.execute(() -> prepare(number, null, encoded)); }
+        catch (RejectedExecutionException rejected) { pending = false; return false; }
+        catch (RuntimeException rejected) { pending = false; throw rejected; }
+        return true;
+    }
+
+    private void prepare(long nextRevision, Cut cut, DamageMeshCodec.Encoded restored) {
         SolidGeometry candidate = null; FrozenGeometry nextQuery = null; Prepared prepared = null; Throwable error = null;
         try {
-            if (projector == null) projector = new SurfaceProjector(original);
-            candidate = solid == null ? SolidGeometry.mesh(original.vertices(), original.triangles()) : solid.copy();
-            candidate.cutTunnel(cut.entry(), cut.exit(), cut.entryRadiusM(), cut.exitRadiusM(), cut.segments());
-            SolidGeometry.Mesh topology = candidate.snapshot();
-            SurfaceMesh surface = projector.transfer(topology);
+            SolidGeometry.Mesh topology; SurfaceMesh surface;
+            if (restored != null) {
+                var decoded = DamageMeshCodec.decode(restored); topology = decoded.topology(); surface = decoded.surface();
+                candidate = SolidGeometry.mesh(topology.vertices(), topology.triangles());
+                if (Math.abs(candidate.volumeM3() - topology.volumeM3()) > Math.max(1e-8, topology.volumeM3() * 1e-5))
+                    throw new IllegalArgumentException("Saved damage solid volume does not match its topology");
+            } else {
+                if (projector == null) projector = new SurfaceProjector(original);
+                candidate = solid == null ? SolidGeometry.mesh(original.vertices(), original.triangles()) : solid.copy();
+                candidate.cutTunnel(cut.entry(), cut.exit(), cut.entryRadiusM(), cut.exitRadiusM(), cut.segments());
+                topology = candidate.snapshot(); surface = projector.transfer(topology);
+            }
             nextQuery = FrozenGeometry.mesh(topology.vertices(), topology.triangles());
-            prepared = new Prepared(candidate, nextQuery, new Revision(fingerprint, nextRevision, surface, topology));
+            var encoded = restored == null ? DamageMeshCodec.encode(topology, surface) : restored;
+            prepared = new Prepared(candidate, nextQuery, new Revision(fingerprint, nextRevision, surface, topology, encoded));
             candidate = null; nextQuery = null;
         } catch (Throwable thrown) { error = thrown; }
         finally {

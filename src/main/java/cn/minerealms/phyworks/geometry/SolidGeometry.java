@@ -20,6 +20,9 @@ public final class SolidGeometry implements AutoCloseable {
         }
         @Override public float[] vertices() { return vertices.clone(); }
         @Override public int[] triangles() { return triangles.clone(); }
+        public int vertexCount() { return vertices.length / 3; }
+        public int triangleCount() { return triangles.length / 3; }
+        public long byteSize() { return 4L * (vertices.length + triangles.length); }
     }
 
     private SolidGeometry(long handle) {

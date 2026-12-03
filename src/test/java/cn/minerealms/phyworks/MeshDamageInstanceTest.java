@@ -55,6 +55,13 @@ class MeshDamageInstanceTest {
                 world.removeBody(body[0]);body[0]=candidate;
             }));
             assertTrue(instance.snapshot().topology().volumeM3()<volume);
+            try(var restored=new MeshDamageInstance("source-v1",source(),4)) {
+                assertTrue(restored.restore(2,instance.snapshot().encoded(),tasks::add));runWorker(tasks);
+                assertTrue(restored.commitReady(next->assertEquals(2,next.number())));
+                assertEquals(instance.snapshot().topology().volumeM3(),restored.snapshot().topology().volumeM3(),1e-8);
+                assertArrayEquals(instance.snapshot().surface().vertices(),restored.snapshot().surface().vertices());
+                assertTrue(Double.isInfinite(restored.exit(new Vector3(-.6,0,0),new Vector3(1,0,0),2)));
+            }
             assertEquals(1,world.stats().cookedMeshes());
             assertFalse(instance.request(1,cut(.3),tasks::add));
             world.removeBody(body[0]);assertEquals(0,world.stats().cookedMeshes());assertEquals(0,world.stats().nativeErrors());
