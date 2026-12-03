@@ -15,6 +15,7 @@ import cn.minerealms.phyworks.ballistics.*;
 import cn.minerealms.phyworks.compat.assimploader.PhysicsGeometryExport;
 import cn.minerealms.phyworks.minecraft.BallisticsData;
 import cn.minerealms.phyworks.minecraft.PhysicsMaterials;
+import cn.minerealms.phyworks.minecraft.DestructionProfiles;
 import com.google.gson.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -61,14 +62,15 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
     @Override public Screen open(WorkbenchExtensions.Context context) { return context.parent(); }
 
     @Override public List<Panel> panels(WorkbenchExtensions.Context context) {
-        return List.of(new CollisionPanel(), new MaterialPanel(), new BallisticsPanel(), new DebugPanel());
+        return List.of(new CollisionPanel(), new MaterialPanel(), new BallisticsPanel(), new DestructionPanel(), new DebugPanel());
     }
 
     @Override public List<ExportOption> exportOptions(WorkbenchExtensions.Context context) {
         if(!context.session().document().extensions().has(KEY))return List.of();
         return List.of(new ExportOption("phyworks:collision", "Collision profile and geometry", true),
                 new ExportOption("phyworks:materials", "Physical materials", true),
-                new ExportOption("phyworks:ballistics", "Ballistics settings", true));
+                new ExportOption("phyworks:ballistics", "Ballistics settings", true),
+                new ExportOption("phyworks:destruction", "Mesh destruction policy", true));
     }
 
     @Override public Map<String, byte[]> packageFiles(WorkbenchExtensions.Context context, Set<String> selected) {
@@ -82,8 +84,9 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
             boolean collision=path.contains("/assimp_mesh_collisions/")||path.contains("/assimp_collision_models/");
             boolean materials=path.contains("/phyworks_materials/");
             boolean ballistics=path.contains("/phyworks_ballistics/");
+            boolean destruction=path.contains("/phyworks_destruction/");
             if(collision&&selected.contains("phyworks:collision")||materials&&selected.contains("phyworks:materials")
-                    ||ballistics&&selected.contains("phyworks:ballistics")||path.equals("pack.mcmeta"))
+                    ||ballistics&&selected.contains("phyworks:ballistics")||destruction&&selected.contains("phyworks:destruction")||path.equals("pack.mcmeta"))
                 result.put("extensions/phyworks/datapack/"+path,bytes);
         });
         return result;
@@ -142,6 +145,13 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
                     files.put("data/"+ammoId.getNamespace()+"/phyworks_ballistics/"+ammoId.getPath()+".json",projectile.toString().getBytes(StandardCharsets.UTF_8));
                 }
             }
+        }
+        if(data.has("destruction")){
+            JsonObject destruction=data.getAsJsonObject("destruction");
+            var policy=DestructionProfiles.parse(destruction);
+            if(policy.enabled()&&mode(data)!=MeshCollisionDefinition.PhysicsMode.MESH)
+                throw new IllegalArgumentException("Mesh destruction requires MESH physics mode");
+            files.put("data/"+id.getNamespace()+"/phyworks_destruction/"+id.getPath()+".json",destruction.toString().getBytes(StandardCharsets.UTF_8));
         }
         JsonObject pack=new JsonObject(),meta=new JsonObject();
         //? if forge {
@@ -288,6 +298,29 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
         }
     }
 
+    private static final class DestructionPanel implements Panel {
+        @Override public String id(){return "destruction";}
+        @Override public String title(){return "Destruction";}
+        @Override public void build(Inspector ui){
+            var context=ui.context();JsonObject policy=destruction(config(context));
+            ui.toggle("Enable Mesh destruction",()->bool(policy,"enabled",false),()->edit(context,d->{
+                JsonObject changed=destruction(d);changed.addProperty("enabled",!bool(changed,"enabled",false));d.add("destruction",changed);return d;}));
+            List<String> meshes=new ArrayList<>();for(var item:policy.getAsJsonArray("meshes"))meshes.add(item.getAsString());
+            ui.text("Mesh globs",String.join(",",meshes),value->edit(context,d->{
+                JsonObject changed=destruction(d);JsonArray selectors=new JsonArray();
+                for(String item:value.split(","))if(!item.isBlank())selectors.add(item.trim());
+                changed.add("meshes",selectors);DestructionProfiles.parse(changed);d.add("destruction",changed);return d;}));
+            ui.number("Minimum deposited energy J",(float)number(policy,"minDepositedEnergyJ",1),value->updateDestruction(context,"minDepositedEnergyJ",clamp(value,0,1e9f)));
+            ui.number("Entry radius scale",(float)number(policy,"entryScale",1),value->updateDestruction(context,"entryScale",clamp(value,.1f,100)));
+            ui.number("Exit spall scale",(float)number(policy,"exitScale",4),value->updateDestruction(context,"exitScale",clamp(value,0,100)));
+            ui.number("Maximum radius m",(float)number(policy,"maxRadiusM",.25),value->updateDestruction(context,"maxRadiusM",clamp(value,.001f,1)));
+            ui.number("Tunnel sides",integer(policy,"segments",16),value->updateDestruction(context,"segments",Math.max(8,Math.min(64,value.intValue()))));
+            ui.number("Maximum revisions",integer(policy,"maxRevisions",256),value->updateDestruction(context,"maxRevisions",Math.max(1,Math.min(4096,value.intValue()))));
+            ui.number("Pending cuts per Mesh",integer(policy,"maxPendingCuts",16),value->updateDestruction(context,"maxPendingCuts",Math.max(1,Math.min(64,value.intValue()))));
+            ui.action("Export physics data pack",()->exportPack(context));
+        }
+    }
+
     private static final class DebugPanel implements Panel {
         @Override public String id(){return "debug";}
         @Override public String title(){return "Debug";}
@@ -304,6 +337,7 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
             ui.action("Open collision settings",()->{if(context.parent() instanceof ModelWorkbenchScreen editor)editor.showExtension(KEY,"collision");});
             ui.action("Open materials",()->{if(context.parent() instanceof ModelWorkbenchScreen editor)editor.showExtension(KEY,"materials");});
             ui.action("Open ballistics",()->{if(context.parent() instanceof ModelWorkbenchScreen editor)editor.showExtension(KEY,"ballistics");});
+            ui.action("Open destruction",()->{if(context.parent() instanceof ModelWorkbenchScreen editor)editor.showExtension(KEY,"destruction");});
         }
     }
 
@@ -378,6 +412,14 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
             if(b.has("projectile"))values.add(string(b,"ammoId","tacz:9mm"),b.get("projectile").deepCopy());
             b.add("projectiles",values);b.remove("projectile");}
         return b.getAsJsonObject("projectiles");
+    }
+    private static JsonObject destruction(JsonObject data){
+        if(data.has("destruction"))return data.getAsJsonObject("destruction");
+        JsonObject result=new JsonObject();result.addProperty("enabled",false);JsonArray meshes=new JsonArray();meshes.add("*");result.add("meshes",meshes);
+        return result;
+    }
+    private static void updateDestruction(WorkbenchExtensions.Context context,String name,Number value){
+        edit(context,data->{JsonObject policy=destruction(data);policy.addProperty(name,value);DestructionProfiles.parse(policy);data.add("destruction",policy);return data;});
     }
     private static JsonObject config(WorkbenchExtensions.Context context) {
         JsonObject ext=context.session().document().extensions().getAsJsonObject(KEY);
