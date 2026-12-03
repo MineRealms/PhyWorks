@@ -102,6 +102,30 @@ class MeshDamageInstanceTest {
         }
     }
 
+    @Test void translatedPhysXContactOpensThinStoppedCraterWithoutLeavingAnEntranceFilm() throws InterruptedException {
+        assumeTrue(NativeGeometry.available(),NativeGeometry.status());
+        float[] plate=CUBE.clone();for(int i=0;i<plate.length;i+=3){plate[i]*=2;plate[i+1]=plate[i+1]*2+1;plate[i+2]*=.02f;}
+        Vector3 position=new Vector3(4.5,160,8.5),from=new Vector3(4.5,160.8,6),to=from.add(new Vector3(0,0,4));
+        ArrayDeque<Runnable> tasks=new ArrayDeque<>();
+        try(var instance=new MeshDamageInstance("translated-steel",new SurfaceMesh(plate,FACES,null,null,null),4);
+            var world=new PhysXBackend().createWorld(WorldSettings.defaults())){
+            var initial=new BodyDefinition(BodyType.STATIC,position,Rotation.IDENTITY,List.of(),
+                    List.of(new TriangleMeshCollider("steel",PhysicsMaterial.DEFAULT,plate,FACES)),SurfaceMaterial.DEFAULT,1);
+            BodyHandle body=world.addBody(initial);var entry=world.raycast(from,to).orElseThrow();
+            assertEquals(position.z()+plate[2],entry.position().z(),1e-10);
+            Vector3 localEntry=entry.position().subtract(position);
+            assertTrue(instance.request(0,new MeshDamageInstance.Cut(localEntry,localEntry.add(new Vector3(0,0,.019)),.0045,1e-6,24),tasks::add));
+            runWorker(tasks);instance.commitReady(next->{
+                world.removeBody(body);world.addBody(new BodyDefinition(BodyType.STATIC,position,Rotation.IDENTITY,List.of(),
+                        List.of(new TriangleMeshCollider("steel",PhysicsMaterial.DEFAULT,next.topology().vertices(),next.topology().triangles())),SurfaceMaterial.DEFAULT,1));
+            });
+            var stopped=world.raycast(from,to).orElseThrow();
+            assertTrue(stopped.distance()>entry.distance()+.018,"The entrance must be open down to the funded crater depth");
+            assertTrue(stopped.distance()<entry.distance()+.02,"Unpenetrated steel must remain");
+            assertEquals(0,world.stats().nativeErrors());
+        }
+    }
+
     @Test void metalRimIsClosedBoundedAndReplicatedAsRealGeometry(){
         assumeTrue(NativeGeometry.available(),NativeGeometry.status());
         try(var solid=SolidGeometry.mesh(CUBE,FACES)){

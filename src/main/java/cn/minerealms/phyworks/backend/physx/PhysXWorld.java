@@ -425,6 +425,22 @@ final class PhysXWorld implements PhysicsWorld {
         }
         ShapeOwner hitOwner = shapes.get(hit.getShape().getAddress());
         if (hitOwner == null) throw new IllegalStateException("Ray hit an unregistered shape");
+        Body body = body(hitOwner.body());
+        for (TriangleMeshCollider mesh : body.definition().triangleMeshes()) if (mesh.part().equals(hitOwner.part())) {
+            // PhysX hit positions are floats; a few micrometers of error can seal a thin-wall cutter.
+            BodyState bodyState = state(hitOwner.body());
+            Vector3 rayDirection = delta.scale(1 / distance);
+            double offset = Math.max(0, hit.getDistance() - .05);
+            Vector3 probe = BodyTransforms.inverseRotate(bodyState.rotation(),start.add(rayDirection.scale(offset)).subtract(bodyState.position()));
+            FrozenGeometry query = geometryQueries.computeIfAbsent(mesh,key -> FrozenGeometry.mesh(key.vertices(),key.triangles()));
+            var exact = query.raycast(probe,BodyTransforms.inverseRotate(bodyState.rotation(),rayDirection),Math.min(.1,distance-offset));
+            if (exact.isPresent()) {
+                var contact = exact.get();double refinedDistance = offset + contact.distance();
+                return Optional.of(new RayHit(hitOwner.body(),hitOwner.part(),hitOwner.material(),
+                        start.add(rayDirection.scale(refinedDistance)),BodyTransforms.rotate(bodyState.rotation(),contact.normal()),refinedDistance));
+            }
+            break;
+        }
         return Optional.of(new RayHit(hitOwner.body(), hitOwner.part(), hitOwner.material(),
                 read(hit.getPosition()).add(settings.origin()), read(hit.getNormal()), hit.getDistance()));
     }
