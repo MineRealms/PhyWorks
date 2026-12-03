@@ -26,6 +26,11 @@ if (project.hasProperty('serverTaczSmoke') && (!project.hasProperty('withTacz') 
         || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
     throw new GradleException('serverTaczSmoke requires withTacz and a directory under run-smoke/')
 }
+if (project.hasProperty('serverDamageSmoke') && (!project.hasProperty('withTacz') || !project.hasProperty('withAssimpLoader')
+        || !project.hasProperty('serverGameDir') || !serverDirectory.toPath().toAbsolutePath().normalize()
+        .startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
+    throw new GradleException('serverDamageSmoke requires withTacz, withAssimpLoader and a directory under run-smoke/')
+}
 
 version = mod_version
 group = maven_group
@@ -87,6 +92,7 @@ if (forge) {
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
                 if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
                 if (project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.taczSmoke', 'true'
+                if (project.hasProperty('serverDamageSmoke')) systemProperty 'phyworks.damageSmoke', project.findProperty('damageSmokePhase') ?: 'create'
             }
         }
         mods { phyworks { sourceSet sourceSets.main } }
@@ -102,6 +108,7 @@ if (forge) {
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
                 if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
                 if (project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.taczSmoke', 'true'
+                if (project.hasProperty('serverDamageSmoke')) systemProperty 'phyworks.damageSmoke', project.findProperty('damageSmokePhase') ?: 'create'
             }
         }
         mods { phyworks { sourceSet sourceSets.main } }

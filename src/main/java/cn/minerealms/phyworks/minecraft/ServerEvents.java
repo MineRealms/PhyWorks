@@ -16,7 +16,12 @@ public final class ServerEvents {
     @SubscribeEvent public static void started(ServerStartedEvent event) {
         smokeLevel = null;
         smokeTicks = 0;
+        if(System.getProperty("phyworks.damageSmoke")!=null)cn.minerealms.phyworks.compat.assimploader.DamageSmoke.configure();
         ServerPhysics.start(event.getServer());
+        if(System.getProperty("phyworks.damageSmoke")!=null){
+            try{cn.minerealms.phyworks.compat.assimploader.DamageSmoke.start(event.getServer().overworld());}
+            catch(RuntimeException|LinkageError failure){PhyWorks.LOGGER.error("PHYWORKS_DAMAGE_FAIL startup",failure);event.getServer().halt(false);}
+        }
         if(Boolean.getBoolean("phyworks.taczSmoke")) {
             try {
                 if(!net.minecraftforge.fml.ModList.get().isLoaded("tacz"))throw new IllegalStateException("TaCZ missing");
@@ -68,6 +73,7 @@ public final class ServerEvents {
 
     private static void tickLevel(ServerLevel level) {
         ServerPhysics.tick(level);
+        if(System.getProperty("phyworks.damageSmoke")!=null)cn.minerealms.phyworks.compat.assimploader.DamageSmoke.tick(level);
         if (level == smokeLevel && ++smokeTicks >= 80) {
             try {
                 var world = ServerPhysics.world(level);
