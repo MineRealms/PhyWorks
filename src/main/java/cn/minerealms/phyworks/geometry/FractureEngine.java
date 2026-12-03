@@ -19,6 +19,7 @@ public final class FractureEngine {
                 ||generation>8||nextId<=0||maxNewPieces<1||maxNewPieces>32)throw new IllegalArgumentException("Invalid fracture transaction");
         FractureSettings settings=load.settings();
         boolean anchored=settings.anchored()&&parentId==0;
+        if(!load.failureAllowed()&&(anchored||parentId>0))return new Result(null,List.of(),accumulatedJ,false);
         if(generation>settings.maxGeneration()||(anchored||parentId>0)&&accumulatedJ<settings.activationEnergyJ())
             return new Result(null,List.of(),accumulatedJ,false);
         int limit=Math.min(maxNewPieces,Math.min(settings.maxPieces(),load.pieceBudget()));
@@ -42,12 +43,12 @@ public final class FractureEngine {
             }else pieces.add(damaged.copy());
 
             Random random=new Random(load.seed());int failed=0;
-            while(pieces.size()<limit&&failed<8&&energy>=settings.minimumEnergyJ()){
+            while(load.failureAllowed()&&pieces.size()<limit&&failed<8&&energy>=settings.minimumEnergyJ()){
                 int largest=0;
                 for(int i=1;i<pieces.size();i++)if(pieces.get(i).volumeM3()>pieces.get(largest).volumeM3())largest=i;
                 SolidGeometry source=pieces.get(largest);SolidGeometry.Mesh mesh=source.snapshot();
                 Vector3 normal;
-                if(!splitAny)normal=load.direction();
+                if(!splitAny)normal=initialNormal(mesh,load.direction());
                 else{
                     normal=new Vector3(random.nextDouble()*2-1,random.nextDouble()*2-1,random.nextDouble()*2-1);
                     if(normal.length()<.05){failed++;continue;}normal=normal.scale(1/normal.length());
@@ -60,6 +61,12 @@ public final class FractureEngine {
             }
             if(parentId>0&&!splitAny)return new Result(null,List.of(),accumulatedJ,false);
             List<SolidGeometry.Mesh> meshes=pieces.stream().map(SolidGeometry::snapshot).toList();
+            double volume=meshes.stream().mapToDouble(SolidGeometry.Mesh::volumeM3).sum(),baseWork=0;
+            for(var mesh:meshes)baseWork+=impulseEnergy(mesh,load.densityKgM3(),load.impulse().scale(mesh.volumeM3()/volume),load.contact());
+            double impulseScale=baseWork>energy&&baseWork>0?Math.sqrt(Math.max(0,energy)/baseWork):1;
+            energy=Math.max(0,energy-baseWork*impulseScale*impulseScale);
+            load=new FractureLoad(load.settings(),load.depositedJ(),load.densityKgM3(),load.contact(),load.direction(),
+                    load.impulse().scale(impulseScale),load.seed(),load.pieceBudget(),load.failureAllowed());
             double separationBudget=meshes.size()>1?Math.min(load.depositedJ()*settings.separationEnergyFraction(),Math.max(0,energy)):0;
             Vector3[] impulses=impulses(meshes,load,separationBudget);
             List<SupportFracture.Fragment> output=new ArrayList<>(meshes.size());
@@ -96,6 +103,18 @@ public final class FractureEngine {
         for(int i=0;i<v.length;i+=3){double d=normal.x()*v[i]+normal.y()*v[i+1]+normal.z()*v[i+2];low=Math.min(low,d);high=Math.max(high,d);}
         double pad=(high-low)*inset;
         return new Plane(normal,Math.max(low+pad,Math.min(high-pad,dot(normal,contact))));
+    }
+
+    private static Vector3 initialNormal(SolidGeometry.Mesh mesh,Vector3 incident){
+        float[] v=mesh.vertices();double[] low={Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY};
+        double[] high={Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY};
+        for(int i=0;i<v.length;i+=3)for(int a=0;a<3;a++){low[a]=Math.min(low[a],v[i+a]);high[a]=Math.max(high[a],v[i+a]);}
+        int longest=0,shortest=0;
+        for(int a=1;a<3;a++){if(high[a]-low[a]>high[longest]-low[longest])longest=a;if(high[a]-low[a]<high[shortest]-low[shortest])shortest=a;}
+        // A thin plate cracks across its face; cutting parallel to the face would peel an entire lamina.
+        if(high[shortest]-low[shortest]<(high[longest]-low[longest])*.2)
+            return longest==0?new Vector3(1,0,0):longest==1?UP:new Vector3(0,0,1);
+        return incident;
     }
 
     private static Vector3[] impulses(List<SolidGeometry.Mesh> meshes,FractureLoad load,double separationBudget){

@@ -205,6 +205,25 @@ class PhysXWorldTest {
         }
     }
 
+    @Test void limitedOffCenterImpulseAccountsForRotationAndRepeatedHitsInTheSameTick(){
+        try(PhysicsWorld world=BACKEND.createWorld(WorldSettings.defaults())){
+            double mass=.014,hx=.033,hy=.061,hz=.033;
+            var body=world.addBody(BodyDefinition.box(BodyType.DYNAMIC,Vector3.ZERO,new Vector3(hx,hy,hz),(float)mass));
+            for(int hit=0;hit<3;hit++){
+                var before=world.state(body);double e0=energy(before,mass,hx,hy,hz);
+                double spent=world.impulseAtLimited(body,new Vector3(0,.05,0),new Vector3(.5,0,0),.05);
+                var after=world.state(body);double delta=energy(after,mass,hx,hy,hz)-e0;
+                assertTrue(delta<=.05001,"rigid work="+delta);assertEquals(spent,delta,1e-5);
+                assertTrue(after.angularVelocity().length()>0);
+            }
+            assertEquals(0,world.stats().nativeErrors());
+        }
+    }
+    private static double energy(BodyState s,double m,double x,double y,double z){
+        var v=s.velocity();var w=s.angularVelocity();
+        return .5*m*v.length()*v.length()+m/6*((y*y+z*z)*w.x()*w.x()+(x*x+z*z)*w.y()*w.y()+(x*x+y*y)*w.z()*w.z());
+    }
+
     @Test void rayAlwaysReturnsNearestAcrossMoreThanBufferCapacity() {
         try (PhysicsWorld world = BACKEND.createWorld(WorldSettings.defaults())) {
             BodyHandle nearest = null;

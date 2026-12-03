@@ -53,10 +53,10 @@ manifold::Manifold make_tunnel(Vec3 entry, Vec3 exit, double radius_entry, doubl
                                   {exit.x-entry.x, exit.y-entry.y, exit.z-entry.z}));
     if (!std::isfinite(length) || length < 1e-5 || length > 64)
         throw std::invalid_argument("Invalid tunnel length");
-    double pad = std::max(0.002, length * 0.002);
+    double pad = std::max(1e-7, length * 0.0001);
     double slope = (radius_exit - radius_entry) / length;
-    double low_radius = std::clamp(radius_entry - slope * pad, 0.001, 1.0);
-    double high_radius = std::clamp(radius_exit + slope * pad, 0.001, 1.0);
+    double low_radius = std::clamp(radius_entry - slope * pad, 1e-6, 1.0);
+    double high_radius = std::clamp(radius_exit + slope * pad, 1e-6, 1.0);
     Vec3 helper = std::abs(axis.z) < 0.8 ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
     Vec3 u = normalized(cross(axis, helper));
     Vec3 v = cross(axis, u);
@@ -141,6 +141,33 @@ double Solid::subtract_tunnel(Vec3 entry, Vec3 exit, double radius_entry, double
     if (result.Status() != manifold::Manifold::Error::NoError || result.IsEmpty())
         throw std::runtime_error("Tunnel subtraction failed; the source solid was preserved");
     if (result.NumTri() > max_triangles) throw std::runtime_error("Tunnel result exceeds the mesh budget");
+    shape_ = std::move(result);
+    return shape_.Volume();
+}
+
+double Solid::raise_rim(Vec3 center, Vec3 outward, double radius, double height, double volume_budget, int segments) {
+    if (!std::isfinite(height) || height <= 0 || height > 0.05 || !std::isfinite(volume_budget) || volume_budget <= 0)
+        throw std::invalid_argument("Invalid rim displacement budget");
+    outward = normalized(outward);
+    if (height < 1e-5) return volume();
+    double width = std::min(radius * 0.3, height * 2);
+    double bound = 3.14159265358979323846 * ((radius + width) * (radius + width) - radius * radius) * height;
+    if (bound > volume_budget) {
+        height *= std::sqrt(volume_budget / bound) * 0.8;
+        width = std::min(radius * 0.3, height * 2);
+        if (height < 1e-5) return volume();
+    }
+    double buried = std::max(1e-6, std::min(height * 0.1, 1e-5));
+    Vec3 bottom = add(center, scale(outward, -buried)), top = add(center, scale(outward, height));
+    auto outer = make_tunnel(bottom, top, radius + width, radius + width * 0.15, segments);
+    auto inner = make_tunnel(add(bottom, scale(outward, -buried)), add(top, scale(outward, buried)), radius, radius, segments);
+    auto ring = outer.Boolean(inner, manifold::OpType::Subtract);
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto result = shape_.Boolean(ring, manifold::OpType::Add);
+    double added = result.Volume() - shape_.Volume();
+    if (result.Status() != manifold::Manifold::Error::NoError || result.IsEmpty() || result.NumTri() > max_triangles
+            || !std::isfinite(added) || added < 0 || added > volume_budget * 1.00001)
+        return shape_.Volume();
     shape_ = std::move(result);
     return shape_.Volume();
 }

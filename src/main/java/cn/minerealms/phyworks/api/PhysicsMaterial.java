@@ -6,8 +6,14 @@ import java.util.Objects;
 public record PhysicsMaterial(String id, SurfaceMaterial contact, float densityKgM3,
                               float hardnessMPa, float yieldStrengthMPa,
                               float penetrationResistance, float ricochetAngleDegrees,
-                              float spallFactor, float fragmentationThresholdJ, ImpactEffect impactEffect) {
+                              float spallFactor, float fragmentationThresholdJ, ImpactEffect impactEffect,DamageProperties damage) {
     public enum ImpactEffect { NONE, DUST, WOOD, STONE, GLASS, SPARKS }
+
+    public PhysicsMaterial(String id,SurfaceMaterial contact,float densityKgM3,float hardnessMPa,float yieldStrengthMPa,
+                           float penetrationResistance,float ricochetAngleDegrees,float spallFactor,float fragmentationThresholdJ,ImpactEffect impactEffect){
+        this(id,contact,densityKgM3,hardnessMPa,yieldStrengthMPa,penetrationResistance,ricochetAngleDegrees,spallFactor,fragmentationThresholdJ,
+                impactEffect,DamageProperties.defaults(impactEffect,densityKgM3));
+    }
 
     public PhysicsMaterial(String id, SurfaceMaterial contact, float densityKgM3, float hardnessMPa,
                            float yieldStrengthMPa, float penetrationResistance, float ricochetAngleDegrees,
@@ -22,6 +28,7 @@ public record PhysicsMaterial(String id, SurfaceMaterial contact, float densityK
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(contact, "contact");
         Objects.requireNonNull(impactEffect, "impactEffect");
+        Objects.requireNonNull(damage,"damage");
         if (id.isBlank() || id.length() > 256 || id.chars().anyMatch(c -> c < 32) || !id.equals(contact.id())
                 || !Float.isFinite(densityKgM3) || densityKgM3 < 1 || densityKgM3 > 30_000
                 || !Float.isFinite(hardnessMPa) || hardnessMPa < 0 || hardnessMPa > 100_000

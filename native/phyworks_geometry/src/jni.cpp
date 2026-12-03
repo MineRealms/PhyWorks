@@ -1,5 +1,6 @@
 #include "geometry.hpp"
 #include "solid.hpp"
+#include "impact.hpp"
 #include <jni.h>
 #include <memory>
 #include <mutex>
@@ -55,7 +56,16 @@ jfloatArray packed(JNIEnv* env,const phyworks::MeshData& mesh) {
 }
 }
 extern "C" {
-JNIEXPORT jint JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_abi(JNIEnv*,jclass) {return 3;}
+JNIEXPORT jint JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_abi(JNIEnv*,jclass) {return 5;}
+JNIEXPORT jdoubleArray JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_localImpact(JNIEnv* env,jclass,jdoubleArray input){
+    try{
+        if(!input||env->GetArrayLength(input)!=13)throw std::invalid_argument("Local impact expects 13 values");
+        std::array<double,13> values{};env->GetDoubleArrayRegion(input,0,13,values.data());
+        auto output=phyworks::local_impact(values);auto result=env->NewDoubleArray(14);
+        if(result)env->SetDoubleArrayRegion(result,0,14,output.data());return result;
+    }catch(const std::invalid_argument& error){failure(env,"java/lang/IllegalArgumentException",error.what());}
+    catch(const std::exception& error){failure(env,"java/lang/IllegalStateException",error.what());}return nullptr;
+}
 JNIEXPORT jlong JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_createMesh(JNIEnv* env,jclass,jfloatArray vertices,jintArray indices) {
     return create(env,[&]{
         auto values=floats(env,vertices,6000000);
@@ -146,6 +156,18 @@ JNIEXPORT jdouble JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_cu
         if(std::floor(segments)!=segments||segments<8||segments>64)throw std::invalid_argument("Tunnel segments must be an integer from 8 to 64");
         return solid(handle)->subtract_tunnel({values[0],values[1],values[2]},
                 {values[3],values[4],values[5]},values[6],values[7],static_cast<int>(segments));
+    }catch(const std::invalid_argument& e){failure(env,"java/lang/IllegalArgumentException",e.what());}
+    catch(const std::exception& e){failure(env,"java/lang/IllegalStateException",e.what());}
+    return 0;
+}
+JNIEXPORT jdouble JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_raiseRim(JNIEnv* env,jclass,jlong handle,jdoubleArray parameters) {
+    try {
+        if(!parameters||env->GetArrayLength(parameters)!=10)throw std::invalid_argument("Rim parameters must have ten values");
+        jdouble values[10];env->GetDoubleArrayRegion(parameters,0,10,values);
+        for(double value:values)if(!std::isfinite(value))throw std::invalid_argument("Nonfinite rim parameter");
+        if(std::floor(values[9])!=values[9]||values[9]<8||values[9]>64)throw std::invalid_argument("Invalid rim segment budget");
+        return solid(handle)->raise_rim({values[0],values[1],values[2]},{values[3],values[4],values[5]},
+                values[6],values[7],values[8],static_cast<int>(values[9]));
     }catch(const std::invalid_argument& e){failure(env,"java/lang/IllegalArgumentException",e.what());}
     catch(const std::exception& e){failure(env,"java/lang/IllegalStateException",e.what());}
     return 0;

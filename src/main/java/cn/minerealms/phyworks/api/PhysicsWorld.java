@@ -9,6 +9,8 @@ public interface PhysicsWorld extends AutoCloseable {
     BodyState state(BodyHandle handle);
     void impulse(BodyHandle handle, Vector3 impulseNewtonSeconds);
     void impulseAt(BodyHandle handle, Vector3 worldPosition, Vector3 impulseNewtonSeconds);
+    /** Apply a scaled impulse whose rigid kinetic increase fits this work budget; returns work spent. */
+    double impulseAtLimited(BodyHandle handle,Vector3 worldPosition,Vector3 impulseNewtonSeconds,double availableJ);
     /** Restore authoritative motion after world load; angular velocity is radians/second. */
     void velocity(BodyHandle handle,Vector3 linear,Vector3 angular,boolean sleeping);
     void kinematicTarget(BodyHandle handle, Vector3 position, Rotation rotation);

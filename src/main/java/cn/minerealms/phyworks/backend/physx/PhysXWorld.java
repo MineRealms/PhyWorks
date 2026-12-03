@@ -2,6 +2,7 @@ package cn.minerealms.phyworks.backend.physx;
 
 import cn.minerealms.phyworks.api.*;
 import cn.minerealms.phyworks.core.FixedStepper;
+import cn.minerealms.phyworks.core.ImpulseBudget;
 import cn.minerealms.phyworks.geometry.FrozenGeometry;
 import physx.PxTopLevelFunctions;
 import physx.common.*;
@@ -158,6 +159,7 @@ final class PhysXWorld implements PhysicsWorld {
                     try {
                         shape.setSimulationFilterData(filterData);
                         shape.setQueryFilterData(filterData);
+                        shape.setContactOffset(meshContactOffset(collider.vertices()));
                         if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach PhysX mesh shape");
                         attached.add(shape.getAddress());
                         shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), collider.material()));
@@ -172,6 +174,7 @@ final class PhysXWorld implements PhysicsWorld {
                     try {
                         shape.setSimulationFilterData(filterData);
                         shape.setQueryFilterData(filterData);
+                        shape.setContactOffset(meshContactOffset(collider.vertices()));
                         if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach convex shape");
                         attached.add(shape.getAddress());
                         shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), collider.material()));
@@ -216,6 +219,12 @@ final class PhysXWorld implements PhysicsWorld {
         }
     }
 
+    private static float meshContactOffset(float[] vertices){
+        double[] low={Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY},high={Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY};
+        for(int i=0;i<vertices.length;i+=3)for(int a=0;a<3;a++){low[a]=Math.min(low[a],vertices[i+a]);high[a]=Math.max(high[a],vertices[i+a]);}
+        double shortest=Math.min(high[0]-low[0],Math.min(high[1]-low[1],high[2]-low[2]));
+        return (float)Math.max(1e-5,Math.min(.002,shortest*.05));
+    }
     private PxTriangleMesh cook(TriangleMeshCollider collider) {
         PxTriangleMesh cached = cookedMeshes.get(collider);
         if (cached != null) return cached;
@@ -350,6 +359,35 @@ final class PhysXWorld implements PhysicsWorld {
         write(vector, impulse);
         write(direction, point);
         PxRigidBodyExt.addForceAtPos((PxRigidDynamic) body.actor(), vector, direction, PxForceModeEnum.eIMPULSE, true);
+    }
+
+    private static double dot(Vector3 a,Vector3 b){return a.x()*b.x()+a.y()*b.y()+a.z()*b.z();}
+    private static Vector3 cross(Vector3 a,Vector3 b){return new Vector3(a.y()*b.z()-a.z()*b.y(),a.z()*b.x()-a.x()*b.z(),a.x()*b.y()-a.y()*b.x());}
+    @Override public double impulseAtLimited(BodyHandle handle,Vector3 worldPosition,Vector3 impulse,double availableJ){
+        Body body=body(handle);
+        if(body.type()!=BodyType.DYNAMIC)throw new IllegalArgumentException("Impulses require a dynamic body");
+        if(impulse.length()>10_000_000||local(worldPosition).subtract(read(body.actor().getGlobalPose().getP())).length()>256)
+            throw new IllegalArgumentException("Impulse application exceeds body limits");
+        PxRigidDynamic dynamic=(PxRigidDynamic)body.actor();
+        var global=dynamic.getGlobalPose();var localMass=dynamic.getCMassLocalPose();
+        var q=global.getQ();var c=localMass.getQ();
+        Rotation rotation=new Rotation(q.getX(),q.getY(),q.getZ(),q.getW());
+        Rotation massRotation=new Rotation(c.getX(),c.getY(),c.getZ(),c.getW());
+        Vector3 center=read(global.getP()).add(settings.origin()).add(BodyTransforms.rotate(rotation,read(localMass.getP())));
+        Vector3 lever=worldPosition.subtract(center),torque=cross(lever,impulse);
+        Vector3 localTorque=BodyTransforms.inverseRotate(massRotation,BodyTransforms.inverseRotate(rotation,torque));
+        Vector3 inertia=read(dynamic.getMassSpaceInertiaTensor());
+        Vector3 linearVelocity=read(dynamic.getLinearVelocity()),angularVelocity=read(dynamic.getAngularVelocity());
+        double quadratic=.5*(dot(impulse,impulse)/dynamic.getMass()+localTorque.x()*localTorque.x()/inertia.x()
+                +localTorque.y()*localTorque.y()/inertia.y()+localTorque.z()*localTorque.z()/inertia.z());
+        double linear=dot(impulse,linearVelocity)+dot(torque,angularVelocity);
+        var limited=ImpulseBudget.limit(linear,quadratic,availableJ);
+        Vector3 deltaAngular=new Vector3(localTorque.x()/inertia.x(),localTorque.y()/inertia.y(),localTorque.z()/inertia.z());
+        deltaAngular=BodyTransforms.rotate(rotation,BodyTransforms.rotate(massRotation,deltaAngular)).scale(limited.scale());
+        // Update velocity immediately so another hit in this tick sees the transferred work.
+        write(vector,linearVelocity.add(impulse.scale(limited.scale()/dynamic.getMass())));dynamic.setLinearVelocity(vector);
+        write(vector,angularVelocity.add(deltaAngular));dynamic.setAngularVelocity(vector);dynamic.wakeUp();
+        return limited.kineticIncreaseJ();
     }
 
     @Override public void kinematicTarget(BodyHandle handle, Vector3 position, Rotation rotation) {

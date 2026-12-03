@@ -53,6 +53,10 @@ public final class SolidGeometry implements AutoCloseable {
         return NativeGeometry.cutTunnel(handle, new double[]{entry.x(), entry.y(), entry.z(), exit.x(), exit.y(), exit.z(),
                 entryRadiusM, exitRadiusM, segments});
     }
+    public synchronized double raiseRim(Vector3 center,Vector3 outward,double radius,double height,double volumeBudget,int segments){
+        checkOpen();
+        return NativeGeometry.raiseRim(handle,new double[]{center.x(),center.y(),center.z(),outward.x(),outward.y(),outward.z(),radius,height,volumeBudget,segments});
+    }
 
     /** Returns two independently owned fragments. The original solid stays intact. */
     public synchronized List<SolidGeometry> splitByPlane(Vector3 normal, double offsetM) {

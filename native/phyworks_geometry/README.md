@@ -1,6 +1,6 @@
 # PhyWorks Geometry Kernel
 
-Owned C++17 code, separate from PhysX JNI. ABI 2 includes:
+Owned C++17 code, separate from PhysX JNI. ABI 5 includes:
 
 - Immutable BVHs for directed material exits on original triangle meshes.
 - Connected interval unions for fitted compound boxes, including gaps.
@@ -8,12 +8,21 @@ Owned C++17 code, separate from PhysX JNI. ABI 2 includes:
 - Resident watertight solids using pinned Manifold 3.5.4, commit
   ce50d78021d64507f89e8c9fc2c2e51018117857.
 - Tapered closed tunnel subtraction, mesh export and closed plane-split pairs.
+- A bounded local impact kernel with 32 radial cohesive cells and a shared
+  geometry/fracture/ejecta/heat/structural energy ledger. The JNI result contains
+  14 doubles; Java rejects earlier binary ABIs and uses its analytic fallback.
 
 Build from the PhyWorks root on Windows with `./tools/build-geometry.ps1`.
 The script runs CTest and stages a statically linked geometry DLL under
 `dist/natives/windows-x86_64`. Gradle packages `dist/natives`; it does not run
 CMake automatically. Upstream headers, static libraries and CMake install files
 in dist are not packaged. The Manifold license is in `../licenses/Manifold-LICENSE.txt`.
+
+The local impact test covers cutter volume/work, low-energy glass failure,
+underfunded penetration, material regimes, and energy/radius bounds. This is an
+axisymmetric game approximation, not calibrated FEM. Geometry work uses yield
+times final cutter volume; only paid cohesive cells activate further structural
+work. Temperature stops at melting onset because latent heat is not modeled.
 
 ```java
 try (SolidGeometry solid = SolidGeometry.mesh(vertices, triangleIndices)) {

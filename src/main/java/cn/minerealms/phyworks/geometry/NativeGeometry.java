@@ -28,14 +28,15 @@ public final class NativeGeometry {
                 Files.copy(input, library, StandardCopyOption.REPLACE_EXISTING);
                 System.load(library.toString());
             }
-            if (abi() != 3) return "Java fallback (geometry ABI mismatch)";
-            return "C++ geometry ABI 3 (BVH + solid CSG + surface projection)";
+            if (abi() != 5) return "Java fallback (geometry ABI mismatch)";
+            return "C++ geometry ABI 5 (BVH + solid CSG + impact energy ledger)";
         } catch (Exception | LinkageError error) { return "Java fallback (" + error.getClass().getSimpleName() + ")"; }
     }
 
     public static boolean available() { return STATUS.startsWith("C++"); }
     public static String status() { return STATUS; }
     private static native int abi();
+    static native double[] localImpact(double[] input);
     static native long createMesh(float[] vertices, int[] indices);
     static native long createBoxes(float[] bounds);
     static native void query(long handle, double[] rays, double[] output);
@@ -45,6 +46,7 @@ public final class NativeGeometry {
     static native long createSolid(float[] vertices, int[] triangles);
     static native long copySolid(long handle);
     static native double cutTunnel(long handle, double[] parameters);
+    static native double raiseRim(long handle, double[] parameters);
     static native double solidVolume(long handle);
     static native float[] exportSolid(long handle);
     static native long[] splitByPlane(long handle, double[] parameters);

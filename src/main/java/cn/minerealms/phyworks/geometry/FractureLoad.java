@@ -5,7 +5,11 @@ import java.util.Objects;
 
 /** One server-adjudicated impact in the original mesh's local coordinates. */
 public record FractureLoad(FractureSettings settings,double depositedJ,double densityKgM3,Vector3 contact,
-                           Vector3 direction,Vector3 impulse,long seed,int pieceBudget) {
+                           Vector3 direction,Vector3 impulse,long seed,int pieceBudget,boolean failureAllowed) {
+    public FractureLoad(FractureSettings settings,double depositedJ,double densityKgM3,Vector3 contact,
+                        Vector3 direction,Vector3 impulse,long seed,int pieceBudget){
+        this(settings,depositedJ,densityKgM3,contact,direction,impulse,seed,pieceBudget,true);
+    }
     public FractureLoad {
         Objects.requireNonNull(settings);Objects.requireNonNull(contact);Objects.requireNonNull(direction);Objects.requireNonNull(impulse);
         if(!Double.isFinite(depositedJ)||depositedJ<0||depositedJ>1e12

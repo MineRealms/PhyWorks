@@ -9,19 +9,26 @@ import java.util.function.Consumer;
 
 /** One material region of one instance. Worker results become visible only after the owner commits them. */
 public final class MeshDamageInstance implements AutoCloseable {
-    public record Cut(Vector3 entry, Vector3 exit, double entryRadiusM, double exitRadiusM, int segments) {
+    public record Cut(Vector3 entry, Vector3 exit, double entryRadiusM, double exitRadiusM, int segments,double spallDepthM,double rimHeightM,boolean rimAtExit) {
+        public Cut(Vector3 entry,Vector3 exit,double entryRadiusM,double exitRadiusM,int segments){this(entry,exit,entryRadiusM,exitRadiusM,segments,0,0,false);}
+        public Cut(Vector3 entry,Vector3 exit,double entryRadiusM,double exitRadiusM,int segments,double spallDepthM){this(entry,exit,entryRadiusM,exitRadiusM,segments,spallDepthM,0,false);}
         public Cut {
             Objects.requireNonNull(entry); Objects.requireNonNull(exit);
             double length = exit.subtract(entry).length();
             if (length < 1e-5 || length > 64 || !Double.isFinite(entryRadiusM) || !Double.isFinite(exitRadiusM)
-                    || entryRadiusM <= 0 || entryRadiusM > 1 || exitRadiusM <= 0 || exitRadiusM > 1 || segments < 8 || segments > 64)
+                    || entryRadiusM <= 0 || entryRadiusM > 1 || exitRadiusM <= 0 || exitRadiusM > 1 || segments < 8 || segments > 64
+                    ||!Double.isFinite(spallDepthM)||spallDepthM<0||spallDepthM>length||!Double.isFinite(rimHeightM)||rimHeightM<0||rimHeightM>.05)
                 throw new IllegalArgumentException("Invalid damage tunnel");
         }
     }
 
     public record Revision(String sourceFingerprint, long number, SurfaceMesh surface, SolidGeometry.Mesh topology,
-                           DamageMeshCodec.Encoded encoded,double supportEnergyJ,List<SupportFracture.Fragment> fragments) {
+                           DamageMeshCodec.Encoded encoded,double supportEnergyJ,List<SupportFracture.Fragment> fragments,double removedVolumeM3) {
         public Revision {fragments=List.copyOf(fragments);}
+        public Revision(String sourceFingerprint,long number,SurfaceMesh surface,SolidGeometry.Mesh topology,
+                        DamageMeshCodec.Encoded encoded,double supportEnergyJ,List<SupportFracture.Fragment> fragments){
+            this(sourceFingerprint,number,surface,topology,encoded,supportEnergyJ,fragments,0);
+        }
         public Revision(String sourceFingerprint,long number,SurfaceMesh surface,SolidGeometry.Mesh topology,
                         DamageMeshCodec.Encoded encoded,double supportEnergyJ,SupportFracture.Fragment fragment){
             this(sourceFingerprint,number,surface,topology,encoded,supportEnergyJ,fragment==null?List.of():List.of(fragment));
@@ -86,7 +93,7 @@ public final class MeshDamageInstance implements AutoCloseable {
     private void prepare(long nextRevision,Cut cut,SupportFracture.Load load,FractureLoad fractureLoad,int fragmentId,DamageMeshCodec.Encoded restored) {
         SolidGeometry candidate=null,working=null;FrozenGeometry nextQuery=null;Prepared prepared=null;Throwable error=null;
         try {
-            SolidGeometry.Mesh topology;SurfaceMesh surface;double energy=current==null?0:current.supportEnergyJ();
+            SolidGeometry.Mesh topology;SurfaceMesh surface;double energy=current==null?0:current.supportEnergyJ(),removedVolume=0;
             List<SupportFracture.Fragment> fragments=new ArrayList<>(current==null?List.of():current.fragments());
             if (restored != null) {
                 var decoded = DamageMeshCodec.decode(restored); topology = decoded.topology(); surface = decoded.surface();
@@ -98,10 +105,28 @@ public final class MeshDamageInstance implements AutoCloseable {
                 SupportFracture.Fragment target=fragmentId==0?null:fragments.stream().filter(f->f.id()==fragmentId).findFirst().orElseThrow();
                 if(fragmentId==0)working=solid==null?SolidGeometry.mesh(original.vertices(),original.triangles()):solid.copy();
                 else{working=restoreSolid(target.topology());candidate=solid==null?null:solid.copy();}
-                if(cut!=null)try{working.cutTunnel(cut.entry(),cut.exit(),cut.entryRadiusM(),cut.exitRadiusM(),cut.segments());}
+                double beforeCut=working.volumeM3();
+                if(cut!=null)try{
+                    if(cut.spallDepthM()>0){
+                        working.cutTunnel(cut.entry(),cut.exit(),cut.entryRadiusM(),cut.entryRadiusM(),cut.segments());
+                        Vector3 direction=cut.exit().subtract(cut.entry());direction=direction.scale(1/direction.length());
+                        working.cutTunnel(cut.exit().subtract(direction.scale(cut.spallDepthM())),cut.exit(),cut.entryRadiusM(),cut.exitRadiusM(),cut.segments());
+                    }else working.cutTunnel(cut.entry(),cut.exit(),cut.entryRadiusM(),cut.exitRadiusM(),cut.segments());
+                }
                 catch(RuntimeException exhausted){/* A cutter consuming the complete solid preserves its previous geometry. */}
+                if(cut!=null&&cut.rimHeightM()>0){
+                    double removed=Math.max(0,beforeCut-working.volumeM3());
+                    if(removed>0){
+                        Vector3 axis=cut.exit().subtract(cut.entry());axis=axis.scale(1/axis.length());
+                        // At most a small part of removed material is displaced into a lip.
+                        working.raiseRim(cut.rimAtExit()?cut.exit():cut.entry(),cut.rimAtExit()?axis:axis.scale(-1),
+                                cut.rimAtExit()?cut.exitRadiusM():cut.entryRadiusM(),cut.rimHeightM(),removed*.1,cut.segments());
+                    }
+                }
+                removedVolume=Math.max(0,beforeCut-working.volumeM3());
                 if(fractureLoad!=null){
-                    double available=fragmentId==0?Math.min(1e12,energy+fractureLoad.depositedJ()):fractureLoad.depositedJ();
+                    // Geometry retains local weakening. Unspent impact work is not a global fatigue bank.
+                    double available=fractureLoad.depositedJ();
                     int nextId=fragments.stream().mapToInt(SupportFracture.Fragment::id).max().orElse(0)+1;
                     int capacity=DamageMeshCodec.MAX_FRAGMENTS-fragments.size()+(target==null?0:1);
                     if(capacity>0&&(target==null||target.generation()<fractureLoad.settings().maxGeneration())){
@@ -111,9 +136,9 @@ public final class MeshDamageInstance implements AutoCloseable {
                             working.close();working=split.anchored();
                             if(target!=null)fragments.remove(target);
                             fragments.addAll(split.fragments());
-                            if(fragmentId==0)energy=split.remainingEnergyJ();
-                        }else if(fragmentId==0)energy=available;
-                    }else if(fragmentId==0)energy=available;
+                            if(fragmentId==0)energy=0;
+                        }else if(fragmentId==0)energy=0;
+                    }else if(fragmentId==0)energy=0;
                 }else if(load!=null&&fragmentId==0&&fragments.isEmpty()&&load.bond().includes(load.contact())){
                     energy=Math.min(1e12,energy+load.depositedJ());
                     SupportFracture.Split split=null;
@@ -132,7 +157,7 @@ public final class MeshDamageInstance implements AutoCloseable {
             }
             nextQuery=surface.isEmpty()?null:FrozenGeometry.mesh(topology.vertices(),topology.triangles());
             var encoded=restored==null?DamageMeshCodec.encodeFragments(topology,surface,energy,fragments):restored;
-            prepared=new Prepared(candidate,nextQuery,new Revision(fingerprint,nextRevision,surface,topology,encoded,energy,fragments));
+            prepared=new Prepared(candidate,nextQuery,new Revision(fingerprint,nextRevision,surface,topology,encoded,energy,fragments,removedVolume));
             candidate = null; nextQuery = null;
         } catch (Throwable thrown) { error = thrown; }
         finally {

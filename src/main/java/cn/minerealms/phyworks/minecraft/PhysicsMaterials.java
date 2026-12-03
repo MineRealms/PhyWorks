@@ -97,6 +97,9 @@ public final class PhysicsMaterials {
         result.addProperty("spallFactor", material.spallFactor());
         result.addProperty("fragmentationThresholdJ", material.fragmentationThresholdJ());
         result.addProperty("impactEffect", material.impactEffect().name());
+        JsonObject damage=new JsonObject();var values=material.damage();damage.addProperty("kind",values.kind().name());
+        damage.addProperty("tensileStrengthMPa",values.tensileStrengthMPa());damage.addProperty("fractureEnergyJm2",values.fractureEnergyJm2());
+        damage.addProperty("specificHeatJkgK",values.specificHeatJkgK());damage.addProperty("meltingKelvin",values.meltingKelvin());result.add("damage",damage);
         return result;
     }
 
@@ -106,18 +109,30 @@ public final class PhysicsMaterials {
         if (id == null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) throw new IllegalArgumentException("Invalid material ID");
         for (String key : json.keySet()) if (!java.util.List.of("staticFriction", "dynamicFriction", "restitution",
                 "densityKgM3", "hardnessMPa", "yieldStrengthMPa", "penetrationResistance",
-                "ricochetAngleDegrees", "spallFactor", "fragmentationThresholdJ", "impactEffect").contains(key))
+                "ricochetAngleDegrees", "spallFactor", "fragmentationThresholdJ", "impactEffect","damage").contains(key))
             throw new IllegalArgumentException("Unknown contact material field: " + key);
         SurfaceMaterial contact = new SurfaceMaterial(id, value(json, "staticFriction", fallback.contact().staticFriction()),
                 value(json, "dynamicFriction", fallback.contact().dynamicFriction()),
                 value(json, "restitution", fallback.contact().restitution()));
-        return new PhysicsMaterial(id, contact, value(json, "densityKgM3", fallback.densityKgM3()),
+        var effect=json.has("impactEffect")?PhysicsMaterial.ImpactEffect.valueOf(json.get("impactEffect").getAsString()):fallback.impactEffect();
+        float density=value(json,"densityKgM3",fallback.densityKgM3());
+        var damage=json.has("damage")?damage(json.getAsJsonObject("damage"),fallback.damage()):
+                effect!=fallback.impactEffect()?cn.minerealms.phyworks.api.DamageProperties.defaults(effect,density):fallback.damage();
+        return new PhysicsMaterial(id, contact, density,
                 value(json, "hardnessMPa", fallback.hardnessMPa()), value(json, "yieldStrengthMPa", fallback.yieldStrengthMPa()),
                 value(json, "penetrationResistance", fallback.penetrationResistance()),
                 value(json, "ricochetAngleDegrees", fallback.ricochetAngleDegrees()),
                 value(json, "spallFactor", fallback.spallFactor()),
                 value(json, "fragmentationThresholdJ", fallback.fragmentationThresholdJ()),
-                json.has("impactEffect") ? PhysicsMaterial.ImpactEffect.valueOf(json.get("impactEffect").getAsString()) : fallback.impactEffect());
+                effect,damage);
+    }
+
+    private static cn.minerealms.phyworks.api.DamageProperties damage(JsonObject json,cn.minerealms.phyworks.api.DamageProperties fallback){
+        for(String key:json.keySet())if(!java.util.List.of("kind","tensileStrengthMPa","fractureEnergyJm2","specificHeatJkgK","meltingKelvin").contains(key))
+            throw new IllegalArgumentException("Unknown local damage field: "+key);
+        return new cn.minerealms.phyworks.api.DamageProperties(json.has("kind")?cn.minerealms.phyworks.api.DamageProperties.Kind.valueOf(json.get("kind").getAsString()):fallback.kind(),
+                value(json,"tensileStrengthMPa",(float)fallback.tensileStrengthMPa()),value(json,"fractureEnergyJm2",(float)fallback.fractureEnergyJm2()),
+                value(json,"specificHeatJkgK",(float)fallback.specificHeatJkgK()),value(json,"meltingKelvin",(float)fallback.meltingKelvin()));
     }
 
     private static PhysicsMaterial preset(String id, float sf, float df, float restitution, float density,

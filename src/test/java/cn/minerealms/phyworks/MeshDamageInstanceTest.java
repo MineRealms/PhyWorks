@@ -86,6 +86,36 @@ class MeshDamageInstanceTest {
         }
     }
 
+    @Test void stoppedCraterHasMeasuredRemovedVolumeAndDoesNotBecomeAThroughHole() throws InterruptedException {
+        assumeTrue(NativeGeometry.available(),NativeGeometry.status());
+        ArrayDeque<Runnable> tasks=new ArrayDeque<>();
+        try(var instance=new MeshDamageInstance("shallow",source(),4)){
+            var shallow=new MeshDamageInstance.Cut(new Vector3(-.5,0,0),new Vector3(-.49,0,0),.0135,1e-6,24);
+            assertTrue(instance.request(0,shallow,tasks::add));runWorker(tasks);instance.commitReady(next->{});
+            var next=instance.snapshot();
+            assertTrue(next.removedVolumeM3()>0);assertEquals(1-next.topology().volumeM3(),next.removedVolumeM3(),1e-8);
+            double cone=Math.PI*.0135*.0135*.01/3;
+            assertEquals(cone,next.removedVolumeM3(),cone*.03);
+            try(var query=FrozenGeometry.mesh(next.topology().vertices(),next.topology().triangles())){
+                assertTrue(query.raycast(new Vector3(-1,0,0),new Vector3(1,0,0),2).isPresent());
+            }
+        }
+    }
+
+    @Test void metalRimIsClosedBoundedAndReplicatedAsRealGeometry(){
+        assumeTrue(NativeGeometry.available(),NativeGeometry.status());
+        try(var solid=SolidGeometry.mesh(CUBE,FACES)){
+            solid.cutTunnel(new Vector3(-.5,0,0),new Vector3(.5,0,0),.01,.01,24);
+            double before=solid.volumeM3(),budget=.000001;
+            solid.raiseRim(new Vector3(.5,0,0),new Vector3(1,0,0),.01,.003,budget,24);
+            var rim=solid.snapshot();assertTrue(rim.volumeM3()>before);assertTrue(rim.volumeM3()-before<=budget*1.0001);
+            float[] vertices=rim.vertices();boolean raised=false;
+            for(int i=0;i<vertices.length;i+=3)if(vertices[i]>.50001)raised=true;
+            assertTrue(raised);
+            try(var closed=SolidGeometry.mesh(rim.vertices(),rim.triangles())){assertEquals(rim.volumeM3(),closed.volumeM3(),1e-8);}
+        }
+    }
+
     private static BodyDefinition definition(float[] points,int[] faces){return new BodyDefinition(BodyType.STATIC,Vector3.ZERO,Rotation.IDENTITY,
             List.of(),List.of(new TriangleMeshCollider("wood",PhysicsMaterial.DEFAULT,points,faces)),SurfaceMaterial.DEFAULT,1);}
 }

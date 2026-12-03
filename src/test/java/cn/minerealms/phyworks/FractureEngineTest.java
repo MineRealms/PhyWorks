@@ -22,8 +22,11 @@ class FractureEngineTest {
         try(var instance=new MeshDamageInstance("wood",source(),10)){
             var policy=settings(true,4,4);
             assertTrue(instance.request(0,null,null,load(policy,40),0,Runnable::run));
-            assertTrue(instance.commitReady(next->{assertTrue(next.fragments().isEmpty());assertEquals(40,next.supportEnergyJ());}));
-            assertTrue(instance.request(1,null,null,load(policy,2000),0,Runnable::run));
+            assertTrue(instance.commitReady(next->{assertTrue(next.fragments().isEmpty());assertEquals(0,next.supportEnergyJ());}));
+            // Remote subcritical hits cannot charge a global fracture-energy reservoir.
+            assertTrue(instance.request(1,null,null,load(policy,40),0,Runnable::run));
+            assertTrue(instance.commitReady(next->{assertTrue(next.fragments().isEmpty());assertEquals(0,next.supportEnergyJ());}));
+            assertTrue(instance.request(2,null,null,load(policy,2000),0,Runnable::run));
             assertTrue(instance.commitReady(next->{
                 assertFalse(next.fragments().isEmpty());assertFalse(next.surface().isEmpty());
                 assertTrue(next.topology().volumeM3()>0&&next.topology().volumeM3()<.6);
@@ -115,6 +118,26 @@ class FractureEngineTest {
         assertEquals(250,decoded.supportEnergyJ());assertEquals(1,decoded.fragment().id());assertEquals(0,decoded.fragment().parentId());assertEquals(1,decoded.fragment().generation());
         assertEquals(new Vector3(2,0,0),decoded.fragment().impulse());
         assertThrows(IllegalArgumentException.class,()->DamageMeshCodec.encodeFragments(mesh,source(),0,List.of(decoded.fragment(),decoded.fragment())));
+    }
+    @Test void thinGlassCracksAcrossTheFaceWithARealisticSmallWorkBudget(){
+        float[] glass=V.clone();for(int i=0;i<glass.length;i+=3){glass[i]*=.28f;glass[i+1]*=.35f;glass[i+2]*=.003f;}
+        var surface=new SurfaceMesh(glass,T,null,null,null);
+        var settings=new FractureSettings(false,8,.005,1e-9,8,4,.08);
+        var impact=new FractureLoad(settings,.7,2500,new Vector3(0,0,-.0015),new Vector3(0,0,1),Vector3.ZERO,82,8);
+        try(var instance=new MeshDamageInstance("thin-glass",surface,4)){
+            assertTrue(instance.request(0,null,null,impact,0,Runnable::run));instance.commitReady(next->{});
+            assertTrue(instance.snapshot().fragments().size()>=2);
+            assertEquals(.28*.35*.003,instance.snapshot().fragments().stream().mapToDouble(f->f.topology().volumeM3()).sum(),1e-9);
+        }
+    }
+    @Test void looseBodyCanMoveWithoutLocalMaterialFailureButCannotSplit(){
+        var policy=settings(false,8,4);
+        var load=new FractureLoad(policy,10000,700,new Vector3(0,.1,-.5),new Vector3(0,0,1),new Vector3(0,0,.01),1,8,false);
+        try(var instance=new MeshDamageInstance("loose",source(),4)){
+            instance.request(0,null,null,load,0,Runnable::run);instance.commitReady(next->{});
+            assertEquals(1,instance.snapshot().fragments().size());
+            assertEquals(1,instance.snapshot().fragment().topology().volumeM3(),1e-8);
+        }
     }
     private static void legacyMesh(DataOutputStream output,SolidGeometry.Mesh mesh,SurfaceMesh surface)throws Exception{
         output.writeDouble(mesh.volumeM3());floats(output,mesh.vertices());indices(output,mesh.triangles());
