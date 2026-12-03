@@ -56,7 +56,7 @@ public final class ServerPhysics {
             WorldSettings d = WorldSettings.defaults();
             PhysicsWorld world=BACKEND.createWorld(new WorldSettings(new Vector3(spawn.getX(), spawn.getY(), spawn.getZ()),
                     d.gravity(), d.fixedStepSeconds(), d.maxSubsteps(), d.maxBodies(), d.maxShapes()));
-            try{world.performance(performance);return world;}
+            try{configurePerformance(world,performance);return world;}
             catch(RuntimeException|LinkageError failure){world.close();throw failure;}
         });
     }
@@ -133,15 +133,19 @@ public final class ServerPhysics {
     static String performance(PerformanceMode mode){
         if(server==null||!server.isSameThread())throw new IllegalStateException("Performance changes require the server thread");
         PerformanceMode previous=performance;
-        try{for(var world:WORLDS.values())world.performance(mode);}
+        try{for(var world:WORLDS.values())configurePerformance(world,mode);}
         catch(RuntimeException|LinkageError failure){
-            for(var world:WORLDS.values())try{world.performance(previous);}catch(RuntimeException|LinkageError rollback){failure.addSuppressed(rollback);}
+            for(var world:WORLDS.values())try{configurePerformance(world,previous);}catch(RuntimeException|LinkageError rollback){failure.addSuppressed(rollback);}
             throw failure;
         }
         performance=mode;PerformanceWorldData.get(server).mode(mode);
         for(var player:server.getPlayerList().getPlayers())cn.minerealms.phyworks.network.PhysicsNetworking.sendPerformance(player,mode);
         PhyWorks.LOGGER.info("Server performance changed: {} -> {}, solverHz={}",previous,mode,mode.hz());
         return "PhyWorks performance="+mode+", solver="+mode.hz()+" Hz (saved for all dimensions)";
+    }
+    private static void configurePerformance(PhysicsWorld world,PerformanceMode mode){
+        world.performance(mode);
+        world.contactReporting(mode==PerformanceMode.ULTRA);
     }
     public static PhysicsWorld existingWorld(ServerLevel level) { checkThread(level); return WORLDS.get(level); }
     static String models(ServerLevel level) {

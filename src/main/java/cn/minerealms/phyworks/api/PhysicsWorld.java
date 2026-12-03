@@ -21,7 +21,15 @@ public interface PhysicsWorld extends AutoCloseable {
     default Optional<Vector3> materialExit(RayHit entry, Vector3 direction, double limitM) { return Optional.empty(); }
     /** Change integration quality without replacing bodies or resetting their motion. */
     void performance(PerformanceMode mode);
+    /** Opt in to bounded native contact reports. Disabled by default; changing this clears pending reports. */
+    void contactReporting(boolean enabled);
     int advance(double elapsedSeconds);
+    /**
+     * Consume contacts from the last advance, once, on the owner thread. A new
+     * advance discards an undrained batch. Points whose body was removed are
+     * omitted. Topology/body mutation must happen after advance returns.
+     */
+    ContactBatch drainContacts();
     WorldStats stats();
     @Override void close();
 }

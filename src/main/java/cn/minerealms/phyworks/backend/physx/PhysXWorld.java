@@ -20,12 +20,19 @@ import physx.geometry.PxConvexMeshGeometry;
 import physx.physics.*;
 import physx.support.Vector_PxU32;
 import physx.support.Vector_PxVec3;
+import physx.support.Vector_PxContactPairPoint;
 
 import java.util.*;
 
 final class PhysXWorld implements PhysicsWorld {
     private record ShapeOwner(BodyHandle body, String part, PhysicsMaterial material) { }
-    private record Body(PxRigidActor actor, BodyType type, List<Long> shapes, BodyDefinition definition) { }
+    private record Body(PxRigidActor actor, BodyType type, List<Long> shapes, BodyDefinition definition,
+                        double[] centerOfMass, double[] motion) { }
+    private static final int CONTACTS_PER_PAIR = 64;
+    private static final int CONTACT_PAIRS_PER_ADVANCE = 512;
+    private static final int CONTACT_REPORT_BYTES = 1024*1024;
+    private static final int CONTACT_FLAGS = PxPairFlagEnum.eNOTIFY_TOUCH_FOUND.value
+            | PxPairFlagEnum.eNOTIFY_TOUCH_PERSISTS.value | PxPairFlagEnum.eNOTIFY_CONTACT_POINTS.value;
     private final Thread owner = Thread.currentThread();
     private final UUID id = UUID.randomUUID();
     private final WorldSettings settings;
@@ -54,9 +61,12 @@ final class PhysXWorld implements PhysicsWorld {
     private final PxFilterData filterData;
     private final PxHitFlags hitFlags;
     private final PxQueryFilterData queryData;
+    private final ContactReporter contactReporter;
+    private final List<PhysicsContact> contacts = new ArrayList<>(ContactBatch.MAX_POINTS);
     private final long initialErrors;
     private long nextBody;
     private long lastAdvanceNanos;
+    private boolean contactReporting;
     private boolean closed;
 
     PhysXWorld(WorldSettings settings) {
@@ -73,6 +83,7 @@ final class PhysXWorld implements PhysicsWorld {
             pose = resources.own(new PxTransform(PxIDENTITYEnum.PxIdentity), PxTransform::destroy);
             localPose = resources.own(new PxTransform(PxIDENTITYEnum.PxIdentity), PxTransform::destroy);
             rayResult = resources.own(new PxRaycastBuffer10(), PxRaycastBuffer10::destroy);
+            contactReporter = resources.own(new ContactReporter(), ContactReporter::destroy);
             shapeFlags = resources.own(new PxShapeFlags((byte) (PxShapeFlagEnum.eSIMULATION_SHAPE.value
                     | PxShapeFlagEnum.eSCENE_QUERY_SHAPE.value)), PxShapeFlags::destroy);
             filterData = resources.own(new PxFilterData(1, 1, 0, 0), PxFilterData::destroy);
@@ -86,6 +97,11 @@ final class PhysXWorld implements PhysicsWorld {
                 descriptor.setGravity(vector);
                 descriptor.setCpuDispatcher(runtime.dispatcher);
                 descriptor.setFilterShader(PxTopLevelFunctions.DefaultFilterShader());
+                descriptor.setSimulationEventCallback(contactReporter);
+                descriptor.setContactReportStreamBufferSize(CONTACT_REPORT_BYTES);
+                PxSceneFlags sceneFlags = descriptor.getFlags();
+                sceneFlags.raise(PxSceneFlagEnum.eDISABLE_CONTACT_REPORT_BUFFER_RESIZE);
+                descriptor.setFlags(sceneFlags);
                 descriptor.setSolverType(PxSolverTypeEnum.eTGS);
                 scene = resources.own(runtime.physics.createScene(descriptor), PxScene::release);
             } finally { descriptor.destroy(); }
@@ -176,7 +192,12 @@ final class PhysXWorld implements PhysicsWorld {
             inScene = true;
             for (TriangleMeshCollider collider : definition.triangleMeshes()) meshUsers.merge(collider, 1, Integer::sum);
             for (ConvexMeshCollider collider : definition.convexMeshes()) convexUsers.merge(collider, 1, Integer::sum);
-            bodies.put(handle.sequence(), new Body(actor, definition.type(), List.copyOf(attached), definition));
+            double[] centerOfMass = new double[3];
+            if (actor instanceof PxRigidDynamic dynamic) {
+                PxVec3 center = dynamic.getCMassLocalPose().getP();
+                centerOfMass[0] = center.getX();centerOfMass[1] = center.getY();centerOfMass[2] = center.getZ();
+            }
+            bodies.put(handle.sequence(), new Body(actor, definition.type(), List.copyOf(attached), definition, centerOfMass, new double[9]));
             return handle;
         } catch (RuntimeException | LinkageError e) {
             attached.forEach(shapes::remove);
@@ -415,18 +436,128 @@ final class PhysXWorld implements PhysicsWorld {
         performance=mode;fixedStepSeconds=mode.fixedStepSeconds();stepper.configure(fixedStepSeconds,mode.maxSubsteps());
     }
 
+    @Override public void contactReporting(boolean enabled) {
+        check();
+        if (contactReporting == enabled) return;
+        contactReporting = enabled;
+        contacts.clear();contactReporter.reset();
+        filterData.setWord2(enabled ? CONTACT_FLAGS : 0);
+        for (Body body : bodies.values()) {
+            for (long shape : body.shapes()) PxShape.wrapPointer(shape).setSimulationFilterData(filterData);
+            if (!scene.resetFiltering(body.actor())) throw new IllegalStateException("Cannot reset PhysX contact filtering");
+        }
+    }
+
     @Override public int advance(double elapsedSeconds) {
         check();
         long start = System.nanoTime();
+        contacts.clear();
+        contactReporter.reset();
         try {
             return stepper.advance(elapsedSeconds, () -> {
                 if (!bodies.isEmpty()) {
+                    if (contactReporting) captureMotion();
+                    int firstContact = contactReporter.count;
+                    contactReporter.step = stepper.steps() + 1;
                     if (!scene.simulate((float) fixedStepSeconds) || !scene.fetchResults(true)) {
                         throw new IllegalStateException("PhysX simulation failed");
                     }
+                    if (contactReporting) copyContacts(firstContact);
                 }
             });
         } finally { lastAdvanceNanos = System.nanoTime() - start; }
+    }
+
+    @Override public ContactBatch drainContacts() {
+        check();
+        if (!contactReporting) return ContactBatch.EMPTY;
+        contacts.removeIf(contact -> !bodies.containsKey(contact.bodyA().sequence()) || !bodies.containsKey(contact.bodyB().sequence()));
+        ContactBatch batch = new ContactBatch(contacts, contactReporter.truncated);
+        contacts.clear();
+        contactReporter.truncated = false;
+        return batch;
+    }
+
+    private void captureMotion() {
+        for (Body body : bodies.values()) {
+            if (!(body.actor() instanceof PxRigidDynamic dynamic)) continue;
+            PxTransform transform = dynamic.getGlobalPose();
+            PxVec3 p = transform.getP();PxQuat q = transform.getQ();
+            double[] c = body.centerOfMass(), m = body.motion();
+            double qx = q.getX(), qy = q.getY(), qz = q.getZ(), qw = q.getW();
+            double tx = 2*(qy*c[2]-qz*c[1]), ty = 2*(qz*c[0]-qx*c[2]), tz = 2*(qx*c[1]-qy*c[0]);
+            m[0] = p.getX()+c[0]+qw*tx+qy*tz-qz*ty;
+            m[1] = p.getY()+c[1]+qw*ty+qz*tx-qx*tz;
+            m[2] = p.getZ()+c[2]+qw*tz+qx*ty-qy*tx;
+            PxVec3 linear = dynamic.getLinearVelocity(), angular = dynamic.getAngularVelocity();
+            m[3] = linear.getX();m[4] = linear.getY();m[5] = linear.getZ();
+            m[6] = angular.getX();m[7] = angular.getY();m[8] = angular.getZ();
+        }
+    }
+
+    private void copyContacts(int first) {
+        for (int i = first; i < contactReporter.count; i++) {
+            ShapeOwner a = shapes.get(contactReporter.shapeA[i]), b = shapes.get(contactReporter.shapeB[i]);
+            if (a == null || b == null) continue;
+            double[] p = contactReporter.values;int o = i*9;
+            Body bodyA = bodies.get(a.body().sequence()), bodyB = bodies.get(b.body().sequence());
+            boolean speedAvailable = bodyA.type() != BodyType.KINEMATIC && bodyB.type() != BodyType.KINEMATIC;
+            double closingSpeed = speedAvailable ? normalPointSpeed(bodyB.motion(),p,o)-normalPointSpeed(bodyA.motion(),p,o) : 0;
+            contacts.add(new PhysicsContact(a.body(), a.part(), b.body(), b.part(),
+                    new Vector3(p[o],p[o+1],p[o+2]).add(settings.origin()),
+                    new Vector3(p[o+3],p[o+4],p[o+5]),new Vector3(p[o+6],p[o+7],p[o+8]),
+                    closingSpeed, speedAvailable, contactReporter.steps[i]));
+        }
+    }
+
+    private static double normalPointSpeed(double[] m, double[] p, int o) {
+        double rx = p[o]-m[0], ry = p[o+1]-m[1], rz = p[o+2]-m[2];
+        return (m[3]+m[7]*rz-m[8]*ry)*p[o+3]
+                +(m[4]+m[8]*rx-m[6]*rz)*p[o+4]+(m[5]+m[6]*ry-m[7]*rx)*p[o+5];
+    }
+
+    private final class ContactReporter extends PxSimulationEventCallbackImpl {
+        private final Vector_PxContactPairPoint buffer = new Vector_PxContactPairPoint(CONTACTS_PER_PAIR);
+        private final PxContactPairPoint[] points = new PxContactPairPoint[CONTACTS_PER_PAIR];
+        private final long[] shapeA = new long[ContactBatch.MAX_POINTS], shapeB = new long[ContactBatch.MAX_POINTS];
+        private final long[] steps = new long[ContactBatch.MAX_POINTS];
+        private final double[] values = new double[ContactBatch.MAX_POINTS*9];
+        private int count, pairsInspected;
+        private long step;
+        private boolean truncated;
+
+        ContactReporter() {
+            for (int i = 0; i < points.length; i++) points[i] = buffer.at(i);
+        }
+
+        void reset() { count = 0;pairsInspected = 0;truncated = false; }
+
+        @Override public synchronized void onContact(PxContactPairHeader header, PxContactPair pairs, int pairCount) {
+            if (!contactReporting) return;
+            for (int i = 0; i < pairCount; i++) {
+                if (count == ContactBatch.MAX_POINTS || pairsInspected == CONTACT_PAIRS_PER_ADVANCE) { truncated = true;return; }
+                pairsInspected++;
+                PxContactPair pair = PxContactPair.arrayGet(pairs.getAddress(), i);
+                PxContactPairFlags flags = pair.getFlags();
+                if (flags.isSet(PxContactPairFlagEnum.eREMOVED_SHAPE_0) || flags.isSet(PxContactPairFlagEnum.eREMOVED_SHAPE_1)) continue;
+                int capacity = Math.min(CONTACTS_PER_PAIR, ContactBatch.MAX_POINTS-count);
+                if (Byte.toUnsignedInt(pair.getContactCount()) > capacity) truncated = true;
+                int extracted = pair.extractContacts(buffer.data(), capacity);
+                if (extracted == 0) continue;
+                long a = pair.getShapes(0).getAddress(), b = pair.getShapes(1).getAddress();
+                for (int j = 0; j < extracted; j++) {
+                    PxContactPairPoint point = points[j];
+                    PxVec3 p = point.getPosition(), n = point.getNormal(), impulse = point.getImpulse();
+                    int o = count*9;
+                    values[o] = p.getX();values[o+1] = p.getY();values[o+2] = p.getZ();
+                    values[o+3] = n.getX();values[o+4] = n.getY();values[o+5] = n.getZ();
+                    values[o+6] = impulse.getX();values[o+7] = impulse.getY();values[o+8] = impulse.getZ();
+                    shapeA[count] = a;shapeB[count] = b;steps[count] = step;count++;
+                }
+            }
+        }
+
+        @Override public void destroy() { buffer.destroy();super.destroy(); }
     }
 
     @Override public WorldStats stats() {
@@ -486,6 +617,7 @@ final class PhysXWorld implements PhysicsWorld {
             }
             bodies.clear();
             shapes.clear();
+            contacts.clear();
             cookedMeshes.values().forEach(PxTriangleMesh::release);
             cookedMeshes.clear();
             meshUsers.clear();
