@@ -181,6 +181,8 @@ public final class TaczPhysicsBridge {
         }
         shot.damageScale *= (float) result.damageScale();
         shot.pending.add(new PendingImpact(hit, result));
+        if(ModList.get().isLoaded("assimploader") && exact!=null && exact.found())
+            AssimpCollisionBridge.impact(level,hit,exitPoint,spec,result);
         if (settings.particles()) cn.minerealms.phyworks.minecraft.ImpactEffects.emit(level, entry, hit.normal(), hit.material(), result);
         if (settings.logHits()) PhyWorks.LOGGER.info("TACZ impact: ammo={}, gun={}, part={}, material={}, response={}, E={}J -> {}J, path={}m",
                 ammoId, gunId, hit.part(), hit.materialId(), result.response(), result.incomingEnergyJ(), result.remainingEnergyJ(), thickness);

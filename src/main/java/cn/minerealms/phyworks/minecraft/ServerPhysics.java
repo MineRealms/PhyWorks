@@ -26,6 +26,7 @@ public final class ServerPhysics {
         PhyWorks.LOGGER.info("PhyWorks geometry: {}",cn.minerealms.phyworks.geometry.NativeGeometry.status());
         PhysicsMaterials.start(activeServer);
         BallisticsData.start(activeServer);
+        DestructionProfiles.start(activeServer);
         cn.minerealms.phyworks.compat.tacz.TaczPhysicsBridge.reset();
         if (ModList.get().isLoaded("physicsmod")) {
             unavailable = "PhysicsMod detected; sharing its PhysX SDK is not yet supported";
@@ -103,6 +104,7 @@ public final class ServerPhysics {
             if (ModList.get().isLoaded("assimploader")) AssimpCollisionBridge.stop();
             PhysicsMaterials.stop();
             BallisticsData.stop();
+            DestructionProfiles.stop();
             ImpactEffects.clear();
             debug = false;
             server = null;

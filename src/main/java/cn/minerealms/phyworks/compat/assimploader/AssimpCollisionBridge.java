@@ -8,12 +8,20 @@ import cn.minerealms.phyworks.minecraft.PhysicsMaterials;
 import cn.minerealms.phyworks.minecraft.ServerPhysics;
 import cn.minerealms.phyworks.geometry.FrozenGeometry;
 import cn.minerealms.phyworks.geometry.NativeGeometry;
+import cn.minerealms.phyworks.geometry.*;
+import cn.minerealms.phyworks.ballistics.ImpactSolver;
+import cn.minerealms.phyworks.ballistics.ProjectileSpec;
+import cn.minerealms.phyworks.minecraft.DestructionProfiles;
+import cn.minerealms.phyworks.minecraft.DamageWorldData;
+import cn.minerealms.phyworks.network.DamagePacket;
+import cn.minerealms.phyworks.network.DamageReplication;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 
 import java.util.*;
+import java.util.concurrent.*;
 
 /** Loaded only when AssimpLoader is installed. Geometry is prepared once per frozen profile. */
 public final class AssimpCollisionBridge {
@@ -25,12 +33,26 @@ public final class AssimpCollisionBridge {
     private static BlockPos smokePosition;
     private static boolean smokeRemoving;
     private record Shapes(MeshCollisionDefinition.PhysicsMode mode, List<BoxCollider> boxes,
-                          List<TriangleMeshCollider> meshes, Map<String,FrozenGeometry> queries) implements AutoCloseable {
+                          List<TriangleMeshCollider> meshes, Map<String,FrozenGeometry> queries,
+                          Map<String,MeshCollisionPhysicsMesh> sources) implements AutoCloseable {
         @Override public void close() { queries.values().forEach(FrozenGeometry::close); }
     }
     public record Exit(Vector3 point, double thickness, boolean wholeCompound, boolean found) { }
     private record Attached(UUID token, ResourceLocation profile, BodyHandle body) { }
+    private record DamageKey(BlockPos position, String part) { }
+    private static final class DamageTarget {
+        final MeshDamageInstance instance;final MeshCollisionPhysicsMesh source;final UUID persistentId;
+        final ResourceLocation profile;final String fingerprint;final ArrayDeque<MeshDamageInstance.Cut> cuts=new ArrayDeque<>();
+        DamageMeshCodec.Encoded restore;long restoreRevision;long runtimeBytes;boolean failed;
+        DamageTarget(MeshDamageInstance instance,MeshCollisionPhysicsMesh source,UUID persistentId,ResourceLocation profile,String fingerprint){
+            this.instance=instance;this.source=source;this.persistentId=persistentId;this.profile=profile;this.fingerprint=fingerprint;
+        }
+    }
     private static final Map<ServerLevel, State> STATES = new IdentityHashMap<>();
+    private static final ThreadPoolExecutor DAMAGE_WORKERS = new ThreadPoolExecutor(1, 1, 10, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(8), task -> { Thread thread = new Thread(task, "PhyWorks mesh damage"); thread.setDaemon(true); return thread; },
+            new ThreadPoolExecutor.AbortPolicy());
+    static { DAMAGE_WORKERS.allowCoreThreadTimeOut(true); }
 
     public static void tick(ServerLevel level) {
         long revision = MeshCollisionInstanceRegistry.revision(level);
@@ -64,6 +86,7 @@ public final class AssimpCollisionBridge {
         boolean sessionChanged = state.session == null || !session.equals(state.session);
         boolean changed = revision != state.revision || sessionChanged;
         if (!changed && state.pending.isEmpty()) {
+            tickDamage(level,state);
             verifySmoke(level, state);
             return;
         }
@@ -81,6 +104,8 @@ public final class AssimpCollisionBridge {
                     if (world == null) world = ServerPhysics.world(level);
                     world.removeBody(entry.getValue().body());
                     state.positions.remove(entry.getValue().body());
+                    retireDamage(level,state,entry.getKey());
+                    state.identities.remove(entry.getKey());
                     iterator.remove();
                     removed++;
                 }
@@ -120,6 +145,8 @@ public final class AssimpCollisionBridge {
                         shapes.boxes(), shapes.meshes(), SurfaceMaterial.DEFAULT, 1));
                 state.bodies.put(pos, new Attached(instance.token(), instance.profile(), body));
                 state.positions.put(body,pos);
+                state.identities.put(pos,instance.persistentId());
+                restoreDamage(level,state,instance,asset,shapes);
                 attached++;
                 PhyWorks.LOGGER.debug("Attached Assimp collision: dimension={}, pos={}, profile={}, mode={}, shapes={}",
                         level.dimension().location(), pos, instance.profile(), shapes.mode(),
@@ -135,6 +162,7 @@ public final class AssimpCollisionBridge {
             PhyWorks.LOGGER.info("Assimp collision sync: dimension={}, instances={}, pending={}, rejected={}, cachedProfiles={}, stats={}",
                     level.dimension().location(), state.bodies.size(), state.pending.size(), state.failed.size(), state.shapes.size(), stats);
         }
+        tickDamage(level,state);
         verifySmoke(level, state);
     }
 
@@ -215,19 +243,21 @@ public final class AssimpCollisionBridge {
                 bounds[i*6]=box.minX();bounds[i*6+1]=box.minY();bounds[i*6+2]=box.minZ();
                 bounds[i*6+3]=box.maxX();bounds[i*6+4]=box.maxY();bounds[i*6+5]=box.maxZ();
             }
-            return new Shapes(asset.physicsMode(), List.copyOf(boxes), List.of(),Map.of("*",FrozenGeometry.boxes(bounds)));
+            return new Shapes(asset.physicsMode(), List.copyOf(boxes), List.of(),Map.of("*",FrozenGeometry.boxes(bounds)),Map.of());
         }
         if (asset.physicsMeshes().isEmpty())
             throw new IllegalStateException("Frozen MESH profile has no source triangles; restart with valid source assets");
         List<TriangleMeshCollider> meshes = new ArrayList<>();
         Map<String,FrozenGeometry> queries=new LinkedHashMap<>();
+        Map<String,MeshCollisionPhysicsMesh> sources=new LinkedHashMap<>();
         try { for (var mesh : asset.physicsMeshes()) {
             String name = meshes.size() + ":" + mesh.node() + "/" + mesh.mesh();
             if (name.length() > 256) name = name.substring(0, 256);
             meshes.add(new TriangleMeshCollider(name, PhysicsMaterials.resolve(mesh.surface()), mesh.vertices(), mesh.triangles()));
             queries.put(name,FrozenGeometry.mesh(mesh.vertices(),mesh.triangles()));
+            sources.put(name,mesh);
         }}catch(RuntimeException|LinkageError error){queries.values().forEach(FrozenGeometry::close);throw error;}
-        return new Shapes(asset.physicsMode(), List.of(), List.copyOf(meshes),Map.copyOf(queries));
+        return new Shapes(asset.physicsMode(), List.of(), List.copyOf(meshes),Map.copyOf(queries),Map.copyOf(sources));
     }
 
     public static String source(ServerLevel level, BodyHandle handle) {
@@ -260,7 +290,9 @@ public final class AssimpCollisionBridge {
         double inset=.00001;
         Vector3 start=hit.position().add(direction.scale(inset));
         Vector3 local=start.subtract(new Vector3(pos.getX()+.5,pos.getY(),pos.getZ()+.5));
-        double distance=query.exit(local,direction,limit);
+        var damage=state.damage.get(new DamageKey(pos,hit.part()));
+        double distance=damage==null?Double.NaN:damage.instance.exit(local,direction,limit);
+        if(Double.isNaN(distance))distance=query.exit(local,direction,limit);
         return Double.isFinite(distance)?new Exit(start.add(direction.scale(distance)),distance+inset,compound,true)
                 :compound?new Exit(hit.position(),limit,true,false):null;
     }
@@ -270,15 +302,132 @@ public final class AssimpCollisionBridge {
         return state == null ? 0 : state.bodies.size();
     }
 
+    /** Generic projectile adapter entry. No TaCZ types or entity references are retained in jobs. */
+    public static boolean impact(ServerLevel level,RayHit hit,Vector3 exit,ProjectileSpec projectile,ImpactSolver.Result result){
+        State state=STATES.get(level);BlockPos pos=position(level,hit.body());
+        if(state==null||pos==null||result.response()!=ImpactSolver.Response.PENETRATE||!NativeGeometry.available())return false;
+        Attached attached=state.bodies.get(pos);Shapes shapes=state.shapes.get(attached.profile());
+        var policy=DestructionProfiles.resolve(attached.profile().toString());
+        var source=shapes.sources().get(hit.part());
+        double deposited=result.incomingEnergyJ()-result.remainingEnergyJ();
+        if(!policy.enabled()||source==null||!policy.includes(source.mesh())||deposited<policy.minDepositedEnergyJ())return false;
+        DamageKey key=new DamageKey(pos,hit.part());DamageTarget target=state.damage.get(key);
+        if(target==null){
+            var asset=MeshCollisionWorldData.get(level).asset(attached.profile());
+            target=createDamage(state,key,source,state.identities.get(pos),attached.profile(),asset.fingerprint(),policy.maxRevisions());
+            if(target==null)return false;
+        }
+        if(target.failed||target.cuts.size()>=policy.maxPendingCuts()||target.instance.revision()+target.cuts.size()>=policy.maxRevisions())return false;
+        Vector3 origin=new Vector3(pos.getX()+.5,pos.getY(),pos.getZ()+.5);
+        double entryRadius=Math.min(policy.maxRadiusM(),Math.max(.001,projectile.diameterM()*.5*policy.entryScale()));
+        double exitRadius=Math.min(policy.maxRadiusM(),entryRadius*(1+hit.material().spallFactor()*policy.exitScale()));
+        target.cuts.add(new MeshDamageInstance.Cut(hit.position().subtract(origin),exit.subtract(origin),entryRadius,exitRadius,policy.segments()));
+        return true;
+    }
+
+    private static DamageTarget createDamage(State state,DamageKey key,MeshCollisionPhysicsMesh source,UUID identity,
+                                              ResourceLocation profile,String fingerprint,int maxRevisions){
+        if(state.damage.size()>=128||state.damageBytes+source.byteSize()>64L*1024*1024){
+            PhyWorks.LOGGER.warn("Damage instance/source budget exceeded at {}",key.position());return null;
+        }
+        try {
+            SurfaceMesh surface=new SurfaceMesh(source.vertices(),source.triangles(),source.normals(),source.texCoords(),source.colors());
+            var target=new DamageTarget(new MeshDamageInstance(fingerprint,surface,maxRevisions),source,identity,profile,fingerprint);
+            state.damage.put(key,target);state.damageBytes+=source.byteSize();return target;
+        }catch(RuntimeException invalid){PhyWorks.LOGGER.error("Cannot prepare destructible Mesh {} at {}",key.part(),key.position(),invalid);return null;}
+    }
+
+    private static void restoreDamage(ServerLevel level,State state,MeshCollisionInstanceRegistry.Instance instance,MeshCollisionAsset asset,Shapes shapes){
+        var saved=DamageWorldData.get(level);saved.pruneOtherInstances(instance.position(),instance.persistentId());
+        for(var entry:saved.at(instance.position(),instance.persistentId())){
+            if(!entry.fingerprint().equals(asset.fingerprint())||!entry.profile().equals(instance.profile().toString())){
+                PhyWorks.LOGGER.warn("Quarantined old Mesh damage: position={}, savedSource={}, currentSource={}; source changed at server restart",
+                        instance.position(),entry.fingerprint(),asset.fingerprint());continue;
+            }
+            var source=shapes.sources().get(entry.part());if(source==null)continue;
+            var key=new DamageKey(instance.position(),entry.part());
+            var target=createDamage(state,key,source,instance.persistentId(),instance.profile(),asset.fingerprint(),4096);
+            if(target!=null){target.restore=entry.encoded();target.restoreRevision=entry.revision();}
+        }
+    }
+
+    private static void tickDamage(ServerLevel level,State state){
+        int commits=0,admitted=0;
+        for(var entry:state.damage.entrySet()){
+            var key=entry.getKey();var target=entry.getValue();if(target.failed)continue;
+            try {
+                if(commits<2&&target.instance.commitReady(revision->installDamage(level,state,key,target,revision)))commits++;
+                if(admitted<2&&!target.instance.busy()){
+                    if(target.restore!=null){
+                        if(target.instance.restore(target.restoreRevision,target.restore,DAMAGE_WORKERS)){target.restore=null;admitted++;}
+                    } else if(!target.cuts.isEmpty()&&target.instance.request(target.instance.revision(),target.cuts.peek(),DAMAGE_WORKERS)){
+                        target.cuts.remove();admitted++;
+                    }
+                }
+            }catch(RuntimeException|LinkageError failure){
+                target.failed=true;target.cuts.clear();
+                PhyWorks.LOGGER.error("Mesh damage disabled for position={}, part={}; retained previous revision {}",
+                        key.position(),key.part(),target.instance.revision(),failure);
+            }
+        }
+        DamageReplication.tick(level);
+    }
+
+    private static void installDamage(ServerLevel level,State state,DamageKey key,DamageTarget target,MeshDamageInstance.Revision revision){
+        Attached attached=state.bodies.get(key.position());
+        if(attached==null||!target.persistentId.equals(state.identities.get(key.position())))throw new IllegalStateException("Damage owner unloaded");
+        var saved=DamageWorldData.get(level);
+        var savedEntry=new DamageWorldData.Entry(key.position(),target.persistentId,target.profile.toString(),target.fingerprint,key.part(),revision.number(),revision.encoded());
+        saved.checkCapacity(savedEntry);
+        long newBytes=revision.surface().byteSize()+revision.topology().byteSize()+revision.encoded().size();
+        if(state.damageBytes-target.runtimeBytes+newBytes>128L*1024*1024)throw new IllegalStateException("Active damage geometry budget exceeded");
+        Shapes original=state.shapes.get(attached.profile());
+        List<TriangleMeshCollider> meshes=new ArrayList<>(state.damagedColliders.getOrDefault(key.position(),original.meshes()));
+        boolean found=false;
+        var topology=revision.topology();
+        for(int i=0;i<meshes.size();i++)if(meshes.get(i).part().equals(key.part())){
+            meshes.set(i,new TriangleMeshCollider(key.part(),meshes.get(i).material(),topology.vertices(),topology.triangles()));found=true;break;
+        }
+        if(!found)throw new IllegalStateException("Damage material region disappeared");
+        PhysicsWorld world=ServerPhysics.world(level);BlockPos pos=key.position();
+        BodyHandle next=world.addBody(new BodyDefinition(BodyType.STATIC,new Vector3(pos.getX()+.5,pos.getY(),pos.getZ()+.5),Rotation.IDENTITY,
+                original.boxes(),meshes,SurfaceMaterial.DEFAULT,1));
+        try{world.removeBody(attached.body());}catch(RuntimeException|LinkageError failure){world.removeBody(next);throw failure;}
+        state.positions.remove(attached.body());state.positions.put(next,pos);
+        state.bodies.put(pos,new Attached(attached.token(),attached.profile(),next));state.damagedColliders.put(pos,List.copyOf(meshes));
+        saved.put(savedEntry);
+        state.damageBytes+=newBytes-target.runtimeBytes;target.runtimeBytes=newBytes;
+        DamageReplication.publish(level,new DamageReplication.Snapshot(pos,target.persistentId,target.profile.toString(),target.fingerprint,key.part(),
+                target.source.mesh(),target.source.node(),target.source.sourceMaterial(),revision.number(),revision.encoded()));
+        PhyWorks.LOGGER.info("Committed Mesh damage: dimension={}, position={}, part={}, revision={}, triangles={}, compressedBytes={}",
+                level.dimension().location(),pos,key.part(),revision.number(),topology.triangleCount(),revision.encoded().size());
+    }
+
+    private static void retireDamage(ServerLevel level,State state,BlockPos position){
+        var iterator=state.damage.entrySet().iterator();UUID identity=state.identities.get(position);
+        while(iterator.hasNext()){var entry=iterator.next();if(entry.getKey().position().equals(position)){
+            entry.getValue().instance.close();state.damageBytes-=entry.getValue().source.byteSize()+entry.getValue().runtimeBytes;iterator.remove();
+        }}
+        state.damagedColliders.remove(position);
+        if(identity!=null)DamageReplication.remove(level,position,identity);
+    }
+
+    public static long damageRevision(ServerLevel level,BlockPos pos,String part){
+        var state=STATES.get(level);if(state==null)return 0;var target=state.damage.get(new DamageKey(pos,part));return target==null?0:target.instance.revision();
+    }
+
     public static String status(ServerLevel level) {
         State state = STATES.get(level);
         return state == null ? "Assimp collision: no loaded profile instances"
                 : "Assimp collision: attached=" + state.bodies.size() + ", pending=" + state.pending.size()
-                + ", rejected=" + state.failed.size() + ", profiles=" + state.shapes.size();
+                + ", rejected=" + state.failed.size() + ", profiles=" + state.shapes.size()+", damagedRegions="+state.damage.size();
     }
 
     /** Scene teardown owns native handles; discard bridge metadata before closing that scene. */
-    public static void unload(ServerLevel level) { State state=STATES.remove(level);if(state!=null)state.shapes.values().forEach(Shapes::close); }
+    public static void unload(ServerLevel level) {
+        State state=STATES.remove(level);if(state!=null){state.damage.values().forEach(d->d.instance.close());state.shapes.values().forEach(Shapes::close);}
+        DamageReplication.unload(level);
+    }
     public static void stop() { for(var level:STATES.keySet().toArray(ServerLevel[]::new))unload(level);smokeRequested = false; smokePosition = null; smokeRemoving = false; }
 
     private static final class State {
@@ -290,6 +439,10 @@ public final class AssimpCollisionBridge {
         private final Map<ResourceLocation, Shapes> shapes = new HashMap<>();
         private final Set<UUID> failed = new HashSet<>();
         private final Map<BlockPos, MeshCollisionInstanceRegistry.Instance> pending = new LinkedHashMap<>();
+        private final Map<BlockPos,UUID> identities=new HashMap<>();
+        private final Map<DamageKey,DamageTarget> damage=new LinkedHashMap<>();
+        private final Map<BlockPos,List<TriangleMeshCollider>> damagedColliders=new HashMap<>();
+        private long damageBytes;
     }
 
     private AssimpCollisionBridge() { }
