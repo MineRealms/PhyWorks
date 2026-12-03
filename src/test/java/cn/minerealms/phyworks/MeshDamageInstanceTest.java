@@ -35,6 +35,10 @@ class MeshDamageInstanceTest {
             assertTrue(world.raycast(new Vector3(-1,0,0),new Vector3(1,0,0)).isPresent());
             assertTrue(instance.commitReady(next->{
                 assertEquals(1,next.number());assertEquals("source-v1",next.sourceFingerprint());
+                assertTrue(instance.busy());
+                assertFalse(instance.request(0,cut(.2),tasks::add));
+                assertThrows(IllegalStateException.class,()->instance.commitReady(n->fail("Reentrant commit")));
+                assertThrows(IllegalStateException.class,instance::close);
                 var mesh=next.topology();BodyHandle candidate=world.addBody(definition(mesh.vertices(),mesh.triangles()));
                 world.removeBody(body[0]);body[0]=candidate;
             }));

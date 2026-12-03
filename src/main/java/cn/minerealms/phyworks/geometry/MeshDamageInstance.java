@@ -34,7 +34,7 @@ public final class MeshDamageInstance implements AutoCloseable {
     private Revision current;
     private Prepared ready;
     private Throwable failure;
-    private boolean pending, closed;
+    private boolean pending, closed, committing;
 
     /** Creating an instance performs no native cooking or topology work. */
     public MeshDamageInstance(String sourceFingerprint, SurfaceMesh original, int revisionLimit) {
@@ -46,7 +46,7 @@ public final class MeshDamageInstance implements AutoCloseable {
     /** False means busy, stale revision, or exhausted budget. A bounded executor can also reject admission. */
     public synchronized boolean request(long expectedRevision, Cut cut, Executor executor) {
         checkOwner(); checkOpen(); Objects.requireNonNull(cut); Objects.requireNonNull(executor);
-        if (pending || ready != null || failure != null || expectedRevision != revision() || expectedRevision >= revisionLimit) return false;
+        if (committing || pending || ready != null || failure != null || expectedRevision != revision() || expectedRevision >= revisionLimit) return false;
         pending = true;
         try { executor.execute(() -> prepare(expectedRevision + 1, cut)); }
         catch (RejectedExecutionException rejected) { pending = false; return false; }
@@ -82,14 +82,17 @@ public final class MeshDamageInstance implements AutoCloseable {
     /** Callback installs collision/render replication data on the owner thread; throw to keep the previous revision. */
     public synchronized boolean commitReady(Consumer<Revision> install) {
         checkOwner(); checkOpen(); Objects.requireNonNull(install);
+        if (committing) throw new IllegalStateException("Damage installation cannot reenter commit");
         if (failure != null) {
             Throwable error = failure; failure = null;
             throw new IllegalStateException("Mesh damage job failed; previous revision preserved", error);
         }
         if (ready == null) return false;
         Prepared next = ready; ready = null;
+        committing = true;
         try { install.accept(next.revision()); }
         catch (RuntimeException | Error rejected) { next.close(); throw rejected; }
+        finally { committing = false; }
         if (solid != null) solid.close();
         if (query != null) query.close();
         solid = next.solid(); query = next.query(); current = next.revision();
@@ -104,13 +107,14 @@ public final class MeshDamageInstance implements AutoCloseable {
 
     public synchronized Revision snapshot() { checkOwner(); checkOpen(); return current; }
     public synchronized long revision() { checkOwner(); return current == null ? 0 : current.number(); }
-    public synchronized boolean busy() { checkOwner(); return pending || ready != null || failure != null; }
+    public synchronized boolean busy() { checkOwner(); return committing || pending || ready != null || failure != null; }
     private void checkOwner() { if (Thread.currentThread() != owner) throw new IllegalStateException("Damage instance accessed off its owner thread"); }
     private void checkOpen() { if (closed) throw new IllegalStateException("Damage instance is closed"); }
 
     /** In-flight work owns its resources until completion. Unloading never waits for a Boolean operation. */
     @Override public synchronized void close() {
         checkOwner();
+        if (committing) throw new IllegalStateException("Cannot unload during a damage installation callback");
         if (closed) return;
         closed = true;
         if (ready != null) { ready.close(); ready = null; }
