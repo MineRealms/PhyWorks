@@ -92,7 +92,7 @@ public final class TaczPhysicsBridge {
         Vector3 dir = end.subtract(start).scale(1 / length);
         Optional<RayHit> nativeHit;
         try {
-            nativeHit = world.raycast(start, end);
+            nativeHit = ModList.get().isLoaded("assimploader")?AssimpCollisionBridge.raycast(level,start,end):world.raycast(start,end);
             if (nativeHit.isPresent() && nativeHit.get().body().equals(shot.paidBody)
                     && ("*".equals(shot.paidPart)||nativeHit.get().part().equals(shot.paidPart)) && shot.paidExit != null) {
                 double exitDistance = dot(shot.paidExit.subtract(start), dir);
@@ -100,7 +100,7 @@ public final class TaczPhysicsBridge {
                 else {
                     Vector3 resume = exitDistance > 0 ? shot.paidExit.add(dir.scale(.002)) : start;
                     shot.paidBody = null; shot.paidPart = null; shot.paidExit = null;
-                    nativeHit = world.raycast(resume, end);
+                    nativeHit = ModList.get().isLoaded("assimploader")?AssimpCollisionBridge.raycast(level,resume,end):world.raycast(resume,end);
                 }
             }
         } catch (IllegalArgumentException outsideScene) { return original(level, context); }
@@ -161,8 +161,9 @@ public final class TaczPhysicsBridge {
         if(hook.impulseScale()!=1)result=new ImpactSolver.Result(result.response(),result.velocityMps(),result.impulseNs().scale(hook.impulseScale()),
                 result.incomingEnergyJ(),result.remainingEnergyJ(),result.resistanceJ());
         hits++;
+        double rigidWork=0;
         if (settings.impulse()) {
-            try { world.impulseAt(hit.body(), entry, result.impulseNs()); }
+            try { rigidWork=world.impulseAtLimited(hit.body(), entry, result.impulseNs(),Math.max(0,result.incomingEnergyJ()-result.remainingEnergyJ())); }
             catch (IllegalArgumentException staticOrKinematic) { /* Static surfaces absorb impulse. */ }
         }
         switch (result.response()) {
@@ -189,14 +190,19 @@ public final class TaczPhysicsBridge {
         }
         shot.damageScale *= (float) result.damageScale();
         shot.pending.add(new PendingImpact(hit, result));
+        var localPlan=cn.minerealms.phyworks.geometry.ImpactPlans.solve(hit.material(),spec,result,direction,hit.normal(),thickness,rigidWork);
         if(cn.minerealms.phyworks.minecraft.BallisticDebug.enabled())cn.minerealms.phyworks.minecraft.BallisticDebug.hit(level,bullet.getUUID(),vector(shot.segmentStart),hit,result,thickness);
         boolean queued=false;
         if(hook.destruction()&&ModList.get().isLoaded("assimploader") && exact!=null && exact.found())
-            queued=AssimpCollisionBridge.impact(level,hit,exitPoint,spec,result);
+            queued=AssimpCollisionBridge.impact(level,hit,exitPoint,spec,result,localPlan);
         cn.minerealms.phyworks.ballistics.ImpactHooks.after(new cn.minerealms.phyworks.ballistics.ImpactHooks.After(contact,result,queued));
-        if (settings.particles()) cn.minerealms.phyworks.minecraft.ImpactEffects.emit(level, entry, hit.normal(), hit.material(), result);
-        if (settings.logHits()) PhyWorks.LOGGER.info("TACZ impact: ammo={}, gun={}, part={}, material={}, response={}, E={}J -> {}J, path={}m",
-                ammoId, gunId, hit.part(), hit.materialId(), result.response(), result.incomingEnergyJ(), result.remainingEnergyJ(), thickness);
+        // Enhanced ejecta is emitted only after the solid commit confirms the removed mass.
+        if (settings.particles()&&!(queued&&localPlan!=null))
+            cn.minerealms.phyworks.minecraft.ImpactEffects.emit(level, entry, hit.normal(), hit.material(), result);
+        if (settings.logHits()) PhyWorks.LOGGER.info("TACZ impact: ammo={}, gun={}, part={}, material={}, response={}, E={}J -> {}J, path={}m, destructionQueued={}",
+                ammoId, gunId, hit.part(), hit.materialId(), result.response(), result.incomingEnergyJ(), result.remainingEnergyJ(), thickness,queued);
+        if(settings.logHits())PhyWorks.LOGGER.info("Local impact work J: rigid={}, geometry={}, cohesive={}, ejecta={}, heat={}, structural={}, depthM={}, spallRadiusM={}",
+                rigidWork,localPlan.geometryWorkJ(),localPlan.cohesiveWorkJ(),localPlan.ejectaEnergyJ(),localPlan.heatEnergyJ(),localPlan.structuralEnergyJ(),localPlan.penetrationDepthM(),localPlan.exitRadiusM());
         return shot.damageScale;
     }
 

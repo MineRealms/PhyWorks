@@ -19,7 +19,8 @@ public final class ImpactEffects {
     private static final class Budget { long tick = Long.MIN_VALUE; int used; }
 
     public static void emit(ServerLevel level, Vector3 point, Vector3 normal, PhysicsMaterial material, ImpactSolver.Result result) {
-        if (material.impactEffect() == PhysicsMaterial.ImpactEffect.NONE) return;
+        if (material.impactEffect() == PhysicsMaterial.ImpactEffect.NONE || material.spallFactor()<=0
+                || material.damage().kind()==cn.minerealms.phyworks.api.DamageProperties.Kind.SOFT) return;
         Budget budget = BUDGETS.computeIfAbsent(level, key -> new Budget());
         if (budget.tick != level.getGameTime()) { budget.tick = level.getGameTime(); budget.used = 0; }
         double deposited = Math.max(0, result.incomingEnergyJ()-result.remainingEnergyJ());
@@ -42,6 +43,6 @@ public final class ImpactEffects {
         }
     }
 
-    public static void clear() { BUDGETS.clear(); }
+    public static void clear() { BUDGETS.clear(); UltraImpactEffects.clear(); }
     private ImpactEffects() { }
 }

@@ -14,9 +14,32 @@ def forge = mod_loader == 'forge'
 apply plugin: forge ? 'net.neoforged.moddev.legacyforge' : 'net.neoforged.moddev'
 
 def serverDirectory = rootProject.file(project.findProperty('serverGameDir') ?: "run-server-${minecraft_version}")
+def clientDirectory = rootProject.file(project.findProperty('clientGameDir') ?: "run-${minecraft_version}")
+if(project.hasProperty('serverFineSmoke')&&(!project.hasProperty('withAssimpLoader')||!project.hasProperty('withTacz')||!project.hasProperty('serverGameDir')
+        ||!serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize())))
+    throw new GradleException('serverFineSmoke requires withAssimpLoader/withTacz and an isolated serverGameDir under run-smoke/')
+if(project.hasProperty('serverReplicationSmoke')&&(!project.hasProperty('withAssimpLoader')||!project.hasProperty('withTacz')||!project.hasProperty('serverGameDir')
+        ||!serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize())))
+    throw new GradleException('serverReplicationSmoke requires withAssimpLoader/withTacz and serverGameDir under run-smoke/')
+if(project.hasProperty('clientReplicationSmoke')&&(!project.hasProperty('withAssimpLoader')||!project.hasProperty('withTacz')||!project.hasProperty('clientGameDir')||!project.hasProperty('clientServer')
+        ||!clientDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-client-smoke').toAbsolutePath().normalize())))
+    throw new GradleException('clientReplicationSmoke requires withAssimpLoader/withTacz, clientServer and clientGameDir under run-client-smoke/')
+if(project.hasProperty('clientSmoke')&&project.hasProperty('clientReplicationSmoke'))
+    throw new GradleException('clientSmoke and clientReplicationSmoke are separate singleplayer/multiplayer verification paths')
+if(project.hasProperty('clientReplicationExit')&&!project.hasProperty('clientReplicationSmoke'))
+    throw new GradleException('clientReplicationExit is only available in the isolated replication smoke')
+if(project.hasProperty('serverReplicationSmoke')&&['serverSmoke','serverDynamicsSmoke','serverPerformanceSmoke','serverAssimpSmoke','serverTaczSmoke','serverDamageSmoke'].any {project.hasProperty(it)})
+    throw new GradleException('serverReplicationSmoke must run independently from server smokes that stop the server')
+if(project.hasProperty('serverDynamicsSmoke')&&(!project.hasProperty('withAssimpLoader')||!project.hasProperty('withTacz')||!project.hasProperty('serverGameDir')
+        ||!serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize())))
+    throw new GradleException('serverDynamicsSmoke requires withAssimpLoader/withTacz and serverGameDir under run-smoke/')
 if (project.hasProperty('serverSmoke') && (!project.hasProperty('serverGameDir')
         || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
     throw new GradleException('serverSmoke requires serverGameDir under this project/run-smoke/')
+}
+if (project.hasProperty('clientSmoke') && (!project.hasProperty('clientGameDir')
+        || !clientDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-client-smoke').toAbsolutePath().normalize()))) {
+    throw new GradleException('clientSmoke requires clientGameDir under this project/run-client-smoke/')
 }
 if (project.hasProperty('serverAssimpSmoke') && (!project.hasProperty('withAssimpLoader') || !project.hasProperty('serverGameDir')
         || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
@@ -90,10 +113,21 @@ if (forge) {
             disableRecompilation = false
         }
         runs {
-            client { client(); gameDirectory = rootProject.file('run-1.20.1') }
+            client {
+                client(); gameDirectory=clientDirectory
+                if(project.hasProperty('clientSmoke')){systemProperty 'phyworks.clientSmoke','true';if(project.hasProperty('withShaders'))systemProperty 'phyworks.expectShaders','true'}
+                if(project.hasProperty('clientReplicationSmoke')){systemProperty 'phyworks.clientReplicationSmoke','true';if(project.hasProperty('withShaders'))systemProperty 'phyworks.expectShaders','true'}
+                if(project.hasProperty('clientReplicationExit'))systemProperty 'phyworks.clientReplicationExit','true'
+                if(project.hasProperty('clientUsername')){programArgument '--username';programArgument project.property('clientUsername').toString()}
+                if(project.hasProperty('clientServer')){programArgument '--quickPlayMultiplayer';programArgument project.property('clientServer').toString()}
+                if(project.hasProperty('clientSmoke')||project.hasProperty('clientReplicationSmoke')){programArgument '--width';programArgument '1280';programArgument '--height';programArgument '800'}
+            }
             server {
                 server(); gameDirectory = serverDirectory; programArgument '--nogui'
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+                if (project.hasProperty('serverReplicationSmoke')) systemProperty 'phyworks.replicationSmoke','true'
+                if (project.hasProperty('serverFineSmoke')) systemProperty 'phyworks.fineSmoke','true'
+                if (project.hasProperty('serverDynamicsSmoke')) { systemProperty 'phyworks.dynamicsSmoke','true'; systemProperty 'phyworks.dynamicsSmokePhase',project.findProperty('dynamicsSmokePhase') ?: 'create' }
                 if (project.hasProperty('serverPerformanceSmoke')) systemProperty 'phyworks.performanceSmoke', project.findProperty('performanceSmokePhase') ?: 'create'
                 if (project.hasProperty('withKubeJS') && project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.kubejsSmoke', 'true'
                 if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
@@ -108,10 +142,21 @@ if (forge) {
     neoForge {
         version = neo_version
         runs {
-            client { client(); gameDirectory = rootProject.file('run-1.21.1') }
+            client {
+                client(); gameDirectory=clientDirectory
+                if(project.hasProperty('clientSmoke')){systemProperty 'phyworks.clientSmoke','true';if(project.hasProperty('withShaders'))systemProperty 'phyworks.expectShaders','true'}
+                if(project.hasProperty('clientReplicationSmoke')){systemProperty 'phyworks.clientReplicationSmoke','true';if(project.hasProperty('withShaders'))systemProperty 'phyworks.expectShaders','true'}
+                if(project.hasProperty('clientReplicationExit'))systemProperty 'phyworks.clientReplicationExit','true'
+                if(project.hasProperty('clientUsername')){programArgument '--username';programArgument project.property('clientUsername').toString()}
+                if(project.hasProperty('clientServer')){programArgument '--quickPlayMultiplayer';programArgument project.property('clientServer').toString()}
+                if(project.hasProperty('clientSmoke')||project.hasProperty('clientReplicationSmoke')){programArgument '--width';programArgument '1280';programArgument '--height';programArgument '800'}
+            }
             server {
                 server(); gameDirectory = serverDirectory; programArgument '--nogui'
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+                if (project.hasProperty('serverReplicationSmoke')) systemProperty 'phyworks.replicationSmoke','true'
+                if (project.hasProperty('serverFineSmoke')) systemProperty 'phyworks.fineSmoke','true'
+                if (project.hasProperty('serverDynamicsSmoke')) { systemProperty 'phyworks.dynamicsSmoke','true'; systemProperty 'phyworks.dynamicsSmokePhase',project.findProperty('dynamicsSmokePhase') ?: 'create' }
                 if (project.hasProperty('serverPerformanceSmoke')) systemProperty 'phyworks.performanceSmoke', project.findProperty('performanceSmokePhase') ?: 'create'
                 if (project.hasProperty('withKubeJS') && project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.kubejsSmoke', 'true'
                 if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
@@ -141,6 +186,15 @@ configurations {
 }
 
 dependencies {
+    if(project.hasProperty('withShaders')){
+        if(forge){
+            modRuntimeOnly('maven.modrinth:oculus:iQ1SwGc3'){transitive=false}
+            modRuntimeOnly('maven.modrinth:embeddium:UTbfe5d1'){transitive=false}
+        }else{
+            runtimeOnly('maven.modrinth:iris:1.8.12+1.21.1-neoforge'){transitive=false}
+            runtimeOnly('maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge'){transitive=false}
+        }
+    }
     if(forge){
         modCompileOnly('dev.latvian.mods:kubejs-forge:2001.6.5-build.26'){transitive=false}
         modCompileOnly('dev.latvian.mods:rhino-forge:2001.2.2-build.17'){transitive=false}
@@ -244,8 +298,17 @@ tasks.withType(Test).configureEach {
 }
 
 tasks.named('runServer') {
-    if (project.hasProperty('serverSmoke') || project.hasProperty('serverAssimpSmoke') || project.hasProperty('serverTaczSmoke') || project.hasProperty('serverDamageSmoke') || project.hasProperty('serverPerformanceSmoke')) {
+    if (project.hasProperty('serverSmoke') || project.hasProperty('serverAssimpSmoke') || project.hasProperty('serverTaczSmoke') || project.hasProperty('serverDamageSmoke') || project.hasProperty('serverPerformanceSmoke') || project.hasProperty('serverDynamicsSmoke') || project.hasProperty('serverFineSmoke')) {
         doLast {
+            if(project.hasProperty('serverFineSmoke')){
+                def fineLog=new File(serverDirectory,'logs/latest.log').getText('UTF-8')
+                if(!fineLog.contains('PHYWORKS_FINE_PASS')||fineLog.contains('PHYWORKS_FINE_FAIL'))throw new GradleException('Fine-scale gameplay verification failed; inspect logs/latest.log')
+            }
+            if(project.hasProperty('serverDynamicsSmoke')){
+                def dynamicsLog=new File(serverDirectory,'logs/latest.log').text
+                def dynamicsMarker=project.findProperty('dynamicsSmokePhase')=='restore'?'PHYWORKS_DYNAMICS_RESTORE_PASS':'PHYWORKS_DYNAMICS_PASS'
+                if(!dynamicsLog.contains(dynamicsMarker)||dynamicsLog.contains('PHYWORKS_DYNAMICS_FAIL'))throw new GradleException('Dynamics gameplay verification failed; inspect logs/latest.log')
+            }
             def log = new File(serverDirectory, 'logs/latest.log').getText('UTF-8')
             if(project.hasProperty('serverPerformanceSmoke')&&(!log.contains('PHYWORKS_PERFORMANCE_PASS')||log.contains('PHYWORKS_PERFORMANCE_FAIL')))
                 throw new GradleException('PhyWorks performance smoke failed; inspect '+serverDirectory+'/logs/latest.log')

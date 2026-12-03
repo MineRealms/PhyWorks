@@ -71,7 +71,7 @@ public final class BallisticDebug {
         StringBuilder out=new StringBuilder("PREDICT ").append(ammo);double remaining=Math.min(range,settings.maxTraceM());
         for(int i=0;i<Math.min(16,settings.maxInteractions())&&remaining>.001;i++){
             Vector3 dir=velocity.scale(1/velocity.length()),end=start.add(dir.scale(remaining));
-            var hit=world.raycast(start,end);
+            var hit=ModList.get().isLoaded("assimploader")?AssimpCollisionBridge.raycast(level,start,end):world.raycast(start,end);
             var vanilla=level.clip(new ClipContext(vec(start),vec(end),ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,player){
                 @Override public net.minecraft.world.phys.shapes.VoxelShape getBlockShape(net.minecraft.world.level.block.state.BlockState state,net.minecraft.world.level.BlockGetter getter,net.minecraft.core.BlockPos pos){
                     if(ModList.get().isLoaded("assimploader")&&AssimpCollisionBridge.attached(level,pos))return net.minecraft.world.phys.shapes.Shapes.empty();

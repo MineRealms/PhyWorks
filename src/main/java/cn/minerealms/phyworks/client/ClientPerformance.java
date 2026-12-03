@@ -17,25 +17,41 @@ public final class ClientPerformance {
     private static Object connection;
     private static PerformanceMode mode;
     private static Effects effects=Effects.FULL;
+    private static ClientCosmeticSettings settings=ClientCosmeticSettings.DEFAULT;
     private static boolean loaded;
     private static long effectTick=Long.MIN_VALUE;
     private static int used;
+    private static long effectPackets,particles;
     public static void tick(){
         var current=Minecraft.getInstance().getConnection();
         if(current!=connection){connection=current;mode=null;effectTick=Long.MIN_VALUE;used=0;}
     }
-    public static void receive(PerformancePacket packet){tick();if(connection!=null)mode=packet.mode();}
+    public static void receive(PerformancePacket packet){tick();if(connection!=null){mode=packet.mode();PhyWorks.LOGGER.info("Server performance policy: {}",mode);}}
+    static long effectPackets(){return effectPackets;}
+    static long particles(){return particles;}
     public static String modeLabel(){tick();return mode==null?"Unavailable":mode.name();}
     public static Effects effects(){
         if(!loaded){loaded=true;Path path=path();if(Files.isRegularFile(path))try{
-            var data=JsonParser.parseString(Files.readString(path)).getAsJsonObject();effects=Effects.valueOf(data.get("impactEffects").getAsString());
+            settings=ClientCosmeticSettings.read(JsonParser.parseString(Files.readString(path)).getAsJsonObject());effects=Effects.valueOf(settings.impactEffects());
         }catch(Exception invalid){PhyWorks.LOGGER.warn("Cannot load client impact preference; using FULL",invalid);}}
         return effects;
     }
     public static void effects(String value){
-        effects=Effects.valueOf(value);loaded=true;var data=new JsonObject();data.addProperty("impactEffects",effects.name());
-        try{Files.createDirectories(path().getParent());Files.writeString(path(),data.toString()+System.lineSeparator());}
+        effects();effects=Effects.valueOf(value);settings=new ClientCosmeticSettings(value,settings.debrisLifetimeSeconds(),settings.debrisMaxFragments(),settings.debrisStepBudget());save();
+    }
+    public static double debrisLifetimeSeconds(){effects();return settings.debrisLifetimeSeconds();}
+    public static int debrisMaxFragments(){effects();return settings.debrisMaxFragments();}
+    public static int debrisStepBudget(){effects();return settings.debrisStepBudget();}
+    public static void debrisLifetimeSeconds(double value){effects();settings=new ClientCosmeticSettings(effects.name(),value,settings.debrisMaxFragments(),settings.debrisStepBudget());save();}
+    public static void debrisMaxFragments(int value){effects();settings=new ClientCosmeticSettings(effects.name(),settings.debrisLifetimeSeconds(),value,settings.debrisStepBudget());save();}
+    public static void debrisStepBudget(int value){effects();settings=new ClientCosmeticSettings(effects.name(),settings.debrisLifetimeSeconds(),settings.debrisMaxFragments(),value);save();}
+    private static void save(){
+        try{
+            JsonObject existing=Files.isRegularFile(path())?JsonParser.parseString(Files.readString(path())).getAsJsonObject():new JsonObject();
+            Files.createDirectories(path().getParent());Files.writeString(path(),settings.merge(existing).toString()+System.lineSeparator());
+        }
         catch(java.io.IOException failure){PhyWorks.LOGGER.warn("Cannot save client impact preference",failure);}
+        catch(RuntimeException failure){PhyWorks.LOGGER.warn("Cannot merge invalid client preferences",failure);}
     }
     private static Path path(){return FMLPaths.CONFIGDIR.get().resolve("phyworks-client.json");}
     public static void receive(ImpactEffectPacket packet){
@@ -45,6 +61,7 @@ public final class ClientPerformance {
         int divisor=switch(effects()){case FULL->1;case REDUCED->4;case MINIMAL->16;};
         if(effectTick!=world.getGameTime()){effectTick=world.getGameTime();used=0;}
         int count=Math.min(Math.max(0,256/divisor-used),(packet.count()+divisor-1)/divisor);used+=count;
+        effectPackets++;particles+=count;
         ParticleOptions particle=switch(packet.effect()){
             case WOOD->new BlockParticleOption(ParticleTypes.BLOCK,Blocks.OAK_PLANKS.defaultBlockState());
             case STONE->new BlockParticleOption(ParticleTypes.BLOCK,Blocks.GRAY_CONCRETE.defaultBlockState());

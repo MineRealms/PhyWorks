@@ -48,7 +48,7 @@ public final class BallisticsData {
                     } catch (Exception failure) { PhyWorks.LOGGER.error("Invalid ballistic definition {}", id, failure); }
                 });
         settings = data.containsKey("phyworks:settings") ? parseSettings(data.remove("phyworks:settings")) : BallisticSettings.DEFAULT;
-        Map<String, ProjectileSpec> next = new LinkedHashMap<>();
+        Map<String, ProjectileSpec> next = new LinkedHashMap<>(cn.minerealms.phyworks.compat.tacz.TaczProjectilePresets.all());
         data.forEach((id, value) -> next.put(id, parseAmmo(value)));
         ammo = Map.copyOf(next);
         PhyWorks.LOGGER.info("Frozen ballistic settings: enabled={}, ammoOverrides={}, penetration={}, ricochet={}",

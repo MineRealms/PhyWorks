@@ -54,12 +54,14 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
         if (registered) return;
         registered = true;
         cn.minerealms.assimploader.workbench.client.WorkbenchExtensions.register(new PhyWorksWorkbenchExtension());
+        PhyWorksWorkspace.register();
     }
 
     @Override public String id() { return KEY; }
     @Override public String title() { return "PhyWorks"; }
     @Override public boolean supports(WorkbenchExtensions.Context context) { return context != null && context.scene() != null; }
     @Override public Screen open(WorkbenchExtensions.Context context) { return context.parent(); }
+    @Override public cn.minerealms.assimploader.client.ui.WorkbenchPageRegistry.Key navigationPage(){return PhyWorksWorkspace.COLLISION;}
 
     @Override public List<Panel> panels(WorkbenchExtensions.Context context) {
         return List.of(new CollisionPanel(), new MaterialPanel(), new BallisticsPanel(), new DestructionPanel(), new DebugPanel());
@@ -267,6 +269,12 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
             ui.number("Ricochet angle degrees",value.ricochetAngleDegrees(),v->material(context,selected,"ricochetAngleDegrees",v));
             ui.number("Spall factor",value.spallFactor(),v->material(context,selected,"spallFactor",v));
             ui.number("Fragment threshold J",value.fragmentationThresholdJ(),v->material(context,selected,"fragmentationThresholdJ",v));
+            ui.select("Damage response",List.of("SOFT","WOOD","STONE","GLASS","METAL"),value.damage().kind().name(),
+                    v->damageMaterial(context,selected,"kind",new JsonPrimitive(v)));
+            ui.number("Tensile strength MPa",(float)value.damage().tensileStrengthMPa(),v->damageMaterial(context,selected,"tensileStrengthMPa",new JsonPrimitive(v)));
+            ui.number("Cohesive fracture J/m2",(float)value.damage().fractureEnergyJm2(),v->damageMaterial(context,selected,"fractureEnergyJm2",new JsonPrimitive(v)));
+            ui.number("Specific heat J/kg/K",(float)value.damage().specificHeatJkgK(),v->damageMaterial(context,selected,"specificHeatJkgK",new JsonPrimitive(v)));
+            ui.number("Melting onset K",(float)value.damage().meltingKelvin(),v->damageMaterial(context,selected,"meltingKelvin",new JsonPrimitive(v)));
             ui.select("Impact particles",Arrays.stream(PhysicsMaterial.ImpactEffect.values()).map(Enum::name).toList(),value.impactEffect().name(),v->edit(context,d->{
                 JsonObject values=materialConfigs(d);JsonObject changed=values.has(selected)?values.getAsJsonObject(selected).deepCopy():PhysicsMaterials.json(value);
                 changed.addProperty("impactEffect",v);PhysicsMaterials.parse(selected,changed);values.add(selected,changed);d.add("materials",values);return d;}));
@@ -317,6 +325,37 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
             ui.number("Tunnel sides",integer(policy,"segments",16),value->updateDestruction(context,"segments",Math.max(8,Math.min(64,value.intValue()))));
             ui.number("Maximum revisions",integer(policy,"maxRevisions",256),value->updateDestruction(context,"maxRevisions",Math.max(1,Math.min(4096,value.intValue()))));
             ui.number("Pending cuts per Mesh",integer(policy,"maxPendingCuts",16),value->updateDestruction(context,"maxPendingCuts",Math.max(1,Math.min(64,value.intValue()))));
+            ui.toggle("Dynamic fracture",()->policy.has("fracture"),()->edit(context,d->{
+                JsonObject changed=destruction(d);if(changed.has("fracture"))changed.remove("fracture");else changed.add("fracture",new JsonObject());
+                DestructionProfiles.parse(changed);d.add("destruction",changed);return d;}));
+            if(policy.has("fracture")){
+                JsonObject fracture=policy.getAsJsonObject("fracture");
+                ui.toggle("Fixed structure",()->bool(fracture,"anchored",true),()->updateFracture(context,"anchored",!bool(fracture,"anchored",true)));
+                ui.number("Fracture toughness J/m2",(float)number(fracture,"toughnessJm2",1000),value->updateFracture(context,"toughnessJm2",Math.max(.001f,value)));
+                ui.number("Fracture energy J",(float)number(fracture,"minimumEnergyJ",90),value->updateFracture(context,"minimumEnergyJ",Math.max(0,value)));
+                ui.number("Fracture initiation J",(float)number(fracture,"activationEnergyJ",number(fracture,"minimumEnergyJ",90)),value->updateFracture(context,"activationEnergyJ",Math.max(0,value)));
+                ui.number("Min piece volume m3",(float)number(fracture,"minVolumeM3",.000001),value->updateFracture(context,"minVolumeM3",Math.max(.0000000001f,value)));
+                ui.number("Pieces per impact",integer(fracture,"maxPieces",8),value->updateFracture(context,"maxPieces",Math.max(2,Math.min(16,value.intValue()))));
+                ui.number("Fracture generations",integer(fracture,"maxGeneration",4),value->updateFracture(context,"maxGeneration",Math.max(1,Math.min(8,value.intValue()))));
+                ui.number("Separation energy fraction",(float)number(fracture,"separationEnergyFraction",.05),value->updateFracture(context,"separationEnergyFraction",clamp(value,0,.25f)));
+            }
+            ui.toggle("Authored support plane",()->policy.has("support"),()->edit(context,d->{
+                JsonObject changed=destruction(d);if(changed.has("support"))changed.remove("support");else{
+                    JsonObject support=new JsonObject();JsonArray normal=new JsonArray();normal.add(0);normal.add(1);normal.add(0);support.add("normal",normal);changed.add("support",support);
+                }DestructionProfiles.parse(changed);d.add("destruction",changed);return d;}));
+            if(policy.has("support")){
+                JsonObject support=policy.getAsJsonObject("support");JsonArray normal=support.getAsJsonArray("normal");
+                for(int axis=0;axis<3;axis++){int index=axis;
+                    ui.number("Support normal "+"XYZ".charAt(axis),normal.get(axis).getAsFloat(),value->edit(context,d->{
+                        JsonObject changed=destruction(d);changed.getAsJsonObject("support").getAsJsonArray("normal").set(index,new JsonPrimitive(value));
+                        DestructionProfiles.parse(changed);d.add("destruction",changed);return d;}));
+                }
+                ui.number("Support offset m",(float)number(support,"offsetM",0),value->updateSupport(context,"offsetM",value));
+                ui.number("Bond toughness J/m2",(float)number(support,"toughnessJm2",10000),value->updateSupport(context,"toughnessJm2",Math.max(0,value)));
+                ui.number("Fracture minimum energy J",(float)number(support,"minimumEnergyJ",250),value->updateSupport(context,"minimumEnergyJ",Math.max(0,value)));
+                ui.number("Bond influence m",(float)number(support,"influenceM",.5),value->updateSupport(context,"influenceM",Math.max(.001f,value)));
+                ui.number("Minimum fragment volume m3",(float)number(support,"minVolumeM3",.00001),value->updateSupport(context,"minVolumeM3",Math.max(.0000001f,value)));
+            }
             ui.action("Export physics data pack",()->exportPack(context));
         }
     }
@@ -382,6 +421,13 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
         },PREVIEW).thenCompose(ignored->{var done=new CompletableFuture<Void>();Minecraft.getInstance().execute(()->done.complete(null));return done;}));
     }
 
+    private static void damageMaterial(WorkbenchExtensions.Context c,String id,String field,JsonPrimitive value){
+        edit(c,d->{
+            JsonObject all=materialConfigs(d),one=all.has(id)?all.getAsJsonObject(id).deepCopy():PhysicsMaterials.json(PhysicsMaterials.presets().getOrDefault(id,PhysicsMaterial.DEFAULT));
+            JsonObject damage=one.has("damage")?one.getAsJsonObject("damage"):new JsonObject();
+            damage.add(field,value);one.add("damage",damage);PhysicsMaterials.parse(id,one);all.add(id,one);d.add("materials",all);return d;
+        });
+    }
     private static void material(WorkbenchExtensions.Context c,String id,String field,Float value) {
         if(!Float.isFinite(value))return;
         edit(c,d->{JsonObject all=materialConfigs(d);JsonObject one=all.has(id)?all.getAsJsonObject(id).deepCopy():PhysicsMaterials.json(PhysicsMaterials.presets().getOrDefault(id,PhysicsMaterial.DEFAULT));
@@ -422,6 +468,14 @@ public final class PhyWorksWorkbenchExtension implements WorkbenchExtensions.Ext
     }
     private static void updateDestruction(WorkbenchExtensions.Context context,String name,Number value){
         edit(context,data->{JsonObject policy=destruction(data);policy.addProperty(name,value);DestructionProfiles.parse(policy);data.add("destruction",policy);return data;});
+    }
+    private static void updateSupport(WorkbenchExtensions.Context context,String name,Number value){
+        edit(context,data->{JsonObject policy=destruction(data);policy.getAsJsonObject("support").addProperty(name,value);DestructionProfiles.parse(policy);data.add("destruction",policy);return data;});
+    }
+    private static void updateFracture(WorkbenchExtensions.Context context,String name,Object value){
+        edit(context,data->{JsonObject policy=destruction(data),fracture=policy.getAsJsonObject("fracture");
+            if(value instanceof Boolean b)fracture.addProperty(name,b);else fracture.addProperty(name,(Number)value);
+            DestructionProfiles.parse(policy);data.add("destruction",policy);return data;});
     }
     private static JsonObject config(WorkbenchExtensions.Context context) {
         JsonObject ext=context.session().document().extensions().getAsJsonObject(KEY);

@@ -9,10 +9,10 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 public final class DamageClientEvents {
     //? if forge {
     @SubscribeEvent public static void tick(net.minecraftforge.event.TickEvent.ClientTickEvent event){
-        if(event.phase==net.minecraftforge.event.TickEvent.Phase.END)DamageClient.tick();
+        if(event.phase==net.minecraftforge.event.TickEvent.Phase.END){DamageClient.tick();DebrisClient.tick();ClientSmoke.tick();ReplicationClientSmoke.tick();}
     }
     //?}
     //? if neoforge {
-    /*@SubscribeEvent public static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post event){DamageClient.tick();}*///?}
+    /*@SubscribeEvent public static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post event){DamageClient.tick();DebrisClient.tick();ClientSmoke.tick();ReplicationClientSmoke.tick();}*///?}
     private DamageClientEvents(){ }
 }

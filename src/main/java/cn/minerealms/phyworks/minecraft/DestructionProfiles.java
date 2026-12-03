@@ -9,15 +9,24 @@ import java.util.*;
 import java.util.regex.Pattern;
 import cn.minerealms.phyworks.api.Vector3;
 import cn.minerealms.phyworks.geometry.SupportFracture;
+import cn.minerealms.phyworks.geometry.FractureSettings;
+import cn.minerealms.phyworks.geometry.LoadSettings;
 
 /** Opt-in destruction policy per collision profile. Rules freeze at world start alongside geometry. */
 public final class DestructionProfiles {
     public record Policy(boolean enabled, List<String> meshes, double minDepositedEnergyJ, double entryScale,
-                         double exitScale, double maxRadiusM, int segments, int maxRevisions, int maxPendingCuts,SupportFracture.Bond support) {
+                         double exitScale, double maxRadiusM, int segments, int maxRevisions, int maxPendingCuts,SupportFracture.Bond support,FractureSettings fracture,LoadSettings loads) {
+        public Policy(boolean enabled,List<String> meshes,double minDepositedEnergyJ,double entryScale,double exitScale,double maxRadiusM,int segments,int maxRevisions,int maxPendingCuts,SupportFracture.Bond support,FractureSettings fracture){
+            this(enabled,meshes,minDepositedEnergyJ,entryScale,exitScale,maxRadiusM,segments,maxRevisions,maxPendingCuts,support,fracture,LoadSettings.DEFAULT);
+        }
         public Policy(boolean enabled,List<String> meshes,double minDepositedEnergyJ,double entryScale,double exitScale,double maxRadiusM,int segments,int maxRevisions,int maxPendingCuts){
-            this(enabled,meshes,minDepositedEnergyJ,entryScale,exitScale,maxRadiusM,segments,maxRevisions,maxPendingCuts,null);
+            this(enabled,meshes,minDepositedEnergyJ,entryScale,exitScale,maxRadiusM,segments,maxRevisions,maxPendingCuts,null,null);
+        }
+        public Policy(boolean enabled,List<String> meshes,double minDepositedEnergyJ,double entryScale,double exitScale,double maxRadiusM,int segments,int maxRevisions,int maxPendingCuts,SupportFracture.Bond support){
+            this(enabled,meshes,minDepositedEnergyJ,entryScale,exitScale,maxRadiusM,segments,maxRevisions,maxPendingCuts,support,null);
         }
         public Policy {
+            Objects.requireNonNull(loads);
             meshes = List.copyOf(meshes);
             if (meshes.isEmpty() || meshes.size() > 64 || meshes.stream().anyMatch(s -> s.isEmpty() || s.length() > 256)
                     || !Double.isFinite(minDepositedEnergyJ) || minDepositedEnergyJ < 0 || minDepositedEnergyJ > 1e9
@@ -72,7 +81,7 @@ public final class DestructionProfiles {
 
     public static Policy parse(JsonObject json) {
         for (String key : json.keySet()) if (!List.of("enabled", "meshes", "minDepositedEnergyJ", "entryScale", "exitScale", "maxRadiusM",
-                "segments", "maxRevisions", "maxPendingCuts","support").contains(key)) throw new IllegalArgumentException("Unknown destruction field: " + key);
+                "segments", "maxRevisions", "maxPendingCuts","support","fracture","loads").contains(key)) throw new IllegalArgumentException("Unknown destruction field: " + key);
         List<String> meshes = new ArrayList<>();
         if (json.has("meshes")) for (var item : json.getAsJsonArray("meshes")) {
             if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) throw new IllegalArgumentException("Mesh selectors must be strings");
@@ -85,7 +94,29 @@ public final class DestructionProfiles {
         }
         return new Policy(enabled, meshes, value(json,"minDepositedEnergyJ",1),value(json,"entryScale",1),value(json,"exitScale",4),
                 value(json,"maxRadiusM",.25),integer(json,"segments",16),integer(json,"maxRevisions",256),integer(json,"maxPendingCuts",16),
-                json.has("support")?support(json.getAsJsonObject("support")):null);
+                json.has("support")?support(json.getAsJsonObject("support")):null,
+                json.has("fracture")?fracture(json.getAsJsonObject("fracture")):null,
+                json.has("loads")?loads(json.getAsJsonObject("loads")):LoadSettings.DEFAULT);
+    }
+    private static LoadSettings loads(JsonObject json){
+        for(String key:json.keySet())if(!List.of("collisionFracture","minimumCollisionSpeedMps","collisionEnergyFraction","blastCoupling").contains(key))throw new IllegalArgumentException("Unknown load field: "+key);
+        boolean collisions=false;
+        if(json.has("collisionFracture")){
+            if(!json.get("collisionFracture").isJsonPrimitive()||!json.getAsJsonPrimitive("collisionFracture").isBoolean())throw new IllegalArgumentException("collisionFracture must be boolean");
+            collisions=json.get("collisionFracture").getAsBoolean();
+        }
+        return new LoadSettings(collisions,value(json,"minimumCollisionSpeedMps",1),value(json,"collisionEnergyFraction",.15),value(json,"blastCoupling",0));
+    }
+    private static FractureSettings fracture(JsonObject json){
+        for(String field:json.keySet())if(!List.of("anchored","toughnessJm2","minimumEnergyJ","minVolumeM3","maxPieces","maxGeneration","separationEnergyFraction","activationEnergyJ").contains(field))
+            throw new IllegalArgumentException("Unknown fracture field: "+field);
+        boolean anchored=true;
+        if(json.has("anchored")){
+            if(!json.get("anchored").isJsonPrimitive()||!json.getAsJsonPrimitive("anchored").isBoolean())throw new IllegalArgumentException("anchored must be boolean");
+            anchored=json.get("anchored").getAsBoolean();
+        }
+        return new FractureSettings(anchored,value(json,"toughnessJm2",1000),value(json,"minimumEnergyJ",90),value(json,"minVolumeM3",.000001),
+                integer(json,"maxPieces",8),integer(json,"maxGeneration",4),value(json,"separationEnergyFraction",.05),value(json,"activationEnergyJ",value(json,"minimumEnergyJ",90)));
     }
     private static SupportFracture.Bond support(JsonObject json){
         for(String field:json.keySet())if(!List.of("normal","offsetM","toughnessJm2","minimumEnergyJ","influenceM","minVolumeM3").contains(field))

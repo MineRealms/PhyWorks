@@ -15,16 +15,24 @@ public final class DamageWorldData extends SavedData {
     public static final String KEY="phyworks_mesh_damage";
     public static final long MAX_BYTES=64L*1024*1024;
     public record Entry(BlockPos position, UUID instanceId, String profile, String fingerprint, String part, long revision,
-                        DamageMeshCodec.Encoded encoded,BodyState fragmentPose) {
+                        DamageMeshCodec.Encoded encoded,Map<Integer,BodyState> fragmentPoses) {
         public Entry(BlockPos position,UUID instanceId,String profile,String fingerprint,String part,long revision,DamageMeshCodec.Encoded encoded){
-            this(position,instanceId,profile,fingerprint,part,revision,encoded,null);
+            this(position,instanceId,profile,fingerprint,part,revision,encoded,Map.of());
+        }
+        public Entry(BlockPos position,UUID instanceId,String profile,String fingerprint,String part,long revision,DamageMeshCodec.Encoded encoded,BodyState fragmentPose){
+            this(position,instanceId,profile,fingerprint,part,revision,encoded,fragmentPose==null?Map.of():Map.of(1,fragmentPose));
         }
         public Entry {
             if(position==null || instanceId==null || profile==null || profile.isEmpty() || profile.length()>256 || fingerprint==null
                     || fingerprint.isEmpty() || fingerprint.length()>256 || part==null || part.isEmpty() || part.length()>256
                     || revision<1 || revision>4096 || encoded==null) throw new IllegalArgumentException("Invalid saved damage identity");
             position=position.immutable();
+            fragmentPoses=Map.copyOf(fragmentPoses);
+            if(fragmentPoses.size()>32)throw new IllegalArgumentException("Too many saved fragment poses");
+            for(var e:fragmentPoses.entrySet())if(e.getKey()<1||e.getKey()>262144||e.getValue().position().subtract(new Vector3(position.getX()+.5,position.getY(),position.getZ()+.5)).length()>128)
+                throw new IllegalArgumentException("Invalid saved fragment pose");
         }
+        public BodyState fragmentPose(){return fragmentPoses.get(1);}
     }
     private record Key(long position, UUID identity, String part) { }
     private final Map<Key,Entry> entries=new LinkedHashMap<>();
@@ -50,8 +58,11 @@ public final class DamageWorldData extends SavedData {
         bytes+=value.encoded().size()-(old==null?0:old.encoded().size());setDirty();
     }
     public void pose(BlockPos position,UUID identity,String part,BodyState pose){
-        var key=new Key(position.asLong(),identity,part);var old=entries.get(key);if(old==null||pose.equals(old.fragmentPose()))return;
-        entries.put(key,new Entry(old.position(),old.instanceId(),old.profile(),old.fingerprint(),old.part(),old.revision(),old.encoded(),pose));setDirty();
+        poses(position,identity,part,Map.of(1,pose));
+    }
+    public void poses(BlockPos position,UUID identity,String part,Map<Integer,BodyState> poses){
+        var key=new Key(position.asLong(),identity,part);var old=entries.get(key);if(old==null||poses.equals(old.fragmentPoses()))return;
+        entries.put(key,new Entry(old.position(),old.instanceId(),old.profile(),old.fingerprint(),old.part(),old.revision(),old.encoded(),poses));setDirty();
     }
     /** A new placed object at this coordinate cannot inherit an old object's damage. */
     public void pruneOtherInstances(BlockPos position,UUID identity) {
@@ -72,23 +83,30 @@ public final class DamageWorldData extends SavedData {
     public int size(){return entries.size();}
     private static Key key(Entry e){return new Key(e.position().asLong(),e.instanceId(),e.part());}
     public static DamageWorldData load(CompoundTag root) {
-        var data=new DamageWorldData();if(root.getInt("version")!=1)return data;
+        var data=new DamageWorldData();if(root.getInt("version")!=1&&root.getInt("version")!=2)return data;
         ListTag list=root.getList("entries",Tag.TAG_COMPOUND);
         if(list.size()>2048){PhyWorks.LOGGER.error("Ignored oversized PhyWorks damage save");return data;}
         for(Tag item:list)try{
             var tag=(CompoundTag)item;
+            Map<Integer,BodyState> poses=new LinkedHashMap<>();
+            if(tag.contains("fragments")){
+                var fragments=tag.getList("fragments",Tag.TAG_COMPOUND);if(fragments.size()>32)throw new IllegalArgumentException("Oversized saved fragment list");
+                for(var fragment:fragments){var f=(CompoundTag)fragment;int id=f.getInt("id");if(poses.put(id,readPose(f))!=null)throw new IllegalArgumentException("Duplicate fragment ID");}
+            }else if(tag.contains("fragment"))poses.put(1,readPose(tag.getCompound("fragment")));
             data.put(new Entry(BlockPos.of(tag.getLong("position")),tag.getUUID("instance"),tag.getString("profile"),tag.getString("fingerprint"),
-                    tag.getString("part"),tag.getLong("revision"),new DamageMeshCodec.Encoded(tag.getByteArray("mesh")),tag.contains("fragment")?readPose(tag.getCompound("fragment")):null));
+                    tag.getString("part"),tag.getLong("revision"),new DamageMeshCodec.Encoded(tag.getByteArray("mesh")),poses));
         }catch(RuntimeException corrupt){PhyWorks.LOGGER.error("Skipped invalid saved Mesh damage entry",corrupt);}
         data.setDirty(false);return data;
     }
     public CompoundTag saveData(CompoundTag root) {
-        root.putInt("version",1);var list=new ListTag();
+        root.putInt("version",2);var list=new ListTag();
         for(var entry:entries.values()) {
             var tag=new CompoundTag();tag.putLong("position",entry.position().asLong());tag.putUUID("instance",entry.instanceId());
             tag.putString("profile",entry.profile());tag.putString("fingerprint",entry.fingerprint());tag.putString("part",entry.part());
             tag.putLong("revision",entry.revision());tag.putByteArray("mesh",entry.encoded().bytes());list.add(tag);
-            if(entry.fragmentPose()!=null)tag.put("fragment",writePose(entry.fragmentPose()));
+            if(!entry.fragmentPoses().isEmpty()){
+                var fragments=new ListTag();entry.fragmentPoses().forEach((id,pose)->{var f=writePose(pose);f.putInt("id",id);fragments.add(f);});tag.put("fragments",fragments);
+            }
         }
         root.put("entries",list);return root;
     }

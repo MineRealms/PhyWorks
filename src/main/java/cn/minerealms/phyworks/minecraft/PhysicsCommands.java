@@ -22,7 +22,12 @@ final class PhysicsCommands {
                         ServerPhysics.models(context.getSource().getLevel()))))
                 .then(Commands.literal("ballistics").executes(context -> run(context.getSource(), () ->
                         cn.minerealms.phyworks.compat.tacz.TaczPhysicsBridge.status())))
-                .then(Commands.literal("test").executes(context -> run(context.getSource(), () -> {
+                .then(Commands.literal("test")
+                        .then(Commands.literal("replication").requires(source->ReplicationSmoke.enabled()).executes(context->run(context.getSource(),()->{
+                            ReplicationSmoke.start(context.getSource().getServer().overworld());
+                            return "PhyWorks replication verification restarted";
+                        })))
+                        .executes(context -> run(context.getSource(), () -> {
                     if (!ServerPhysics.available()) throw new IllegalStateException(ServerPhysics.status());
                     var result = NativeSmoke.run();
                     PhyWorks.LOGGER.info("Native smoke requested: {}", result);
@@ -59,8 +64,9 @@ final class PhysicsCommands {
                     var player = context.getSource().getPlayerOrException();
                     var eye = player.getEyePosition();
                     var end = eye.add(player.getLookAngle().scale(16));
-                    return ServerPhysics.world(player.serverLevel()).raycast(new Vector3(eye.x, eye.y, eye.z),
-                                    new Vector3(end.x, end.y, end.z))
+                    return (net.minecraftforge.fml.ModList.get().isLoaded("assimploader")?
+                            cn.minerealms.phyworks.compat.assimploader.AssimpCollisionBridge.raycast(player.serverLevel(),new Vector3(eye.x,eye.y,eye.z),new Vector3(end.x,end.y,end.z)):
+                            ServerPhysics.world(player.serverLevel()).raycast(new Vector3(eye.x, eye.y, eye.z),new Vector3(end.x, end.y, end.z)))
                             .map(hit -> String.format(Locale.ROOT, "Hit body=%d source=%s part=%s material=%s hardness=%.1fMPa distance=%.3fm",
                                     hit.body().sequence(), ServerPhysics.source(player.serverLevel(), hit.body()),
                                     hit.part(), hit.materialId(), hit.material().hardnessMPa(), hit.distance())).orElse("No physics hit");
