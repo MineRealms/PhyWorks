@@ -7,10 +7,13 @@ Dates: 2026-12-02 to 2026-12-03, Asia/Shanghai.
 
 ### Current Extension Checks
 
-Both targets now pass 25 JUnit tests with 0 failures, 0 errors and 0 skipped
+Both targets now pass 31 JUnit tests with 0 failures, 0 errors and 0 skipped
 cases. This includes native static meshes/material identity/cache sharing,
 dynamic convex fragment contact and sleeping, off-center angular impulse,
 material box exits, owned C++ solid JNI, packet codecs and glTF roundtrip.
+New snapshot tests cover compression bounds/corruption, SavedData identity,
+restored native revisions, fragment ordering, metadata consistency, memory caps
+and progress-based transfer expiration.
 New checks cover surface UV/color projection, closed tunnel normals, asynchronous
 damage candidates, installation rollback and callback reentrancy protection.
 `buildAndCollect` and release-native checks pass on both targets.
@@ -33,9 +36,9 @@ CMake/CTest passes for the owned C++ ABI 3. The native solid test checks a taper
 through hole, a closed-mesh roundtrip, unchanged neighboring material,
 volume-conserving plane splits, rejected invalid operations and accumulated cuts.
 A small Release sample of 32 cuts took 177,379 microseconds with 2188 final
-triangles. This is not a server/client benchmark, and topology operations are not
-yet attached automatically to gameplay instances. `MeshDamageInstance` now
-provides the explicit background-job and owner-thread commit boundary.
+triangles. This is not a server/client benchmark. Topology operations are
+now attached to opt-in gameplay instances. `MeshDamageInstance` provides the
+explicit background-job and owner-thread commit boundary.
 
 After the attribute/transaction changes, both releaseNativeSmoke targets load ABI 3
 from their packaged artifacts. The NeoForge Assimp bridge check was rerun after
@@ -80,11 +83,31 @@ and client tracking are not established by that check.
 
 ## Evidence and Reproduction
 
+### Gameplay Damage and Restart
+
+The dedicated-server create/restore pair passes with actual TaCZ bullets on both
+Forge 1.20.1 and NeoForge 1.21.1. Create commits two holes on one Showcase sphere,
+checks that another shot through the first hole adds no hit/energy charge, and
+saves the world. Restore starts another JVM using that same world and verifies
+revision 2, both empty ray paths and the stable instance/source identity.
+
+```text
+PHYWORKS_DAMAGE_CREATE_PASS actualTaCZ=true revision=2 realOpenings=2 ... compressedBytes=17839
+PHYWORKS_DAMAGE_RESTORE_PASS revision=2 openings=2 sourceFingerprintAndInstanceIdMatch=true
+```
+
+The damaged region ends with 436 collision triangles in these runs. Snapshots are
+compressed off-thread, stored through vanilla SavedData and reconstructed without
+replaying the cut history. This is a small deterministic collision/persistence
+check, not a network throughput or client rendering benchmark. The new runServer
+gate requires the phase-specific success marker and rejects any damage FAIL marker.
+
 - versions/<target>/build/test-results/test/TEST-*.xml
 - versions/<target>/build/reports/tests/test/index.html
 - run-smoke/1.20.1/logs/latest.log: PHYWORKS_SMOKE_PASS and PHYWORKS_SERVER_TICK_PASS
 - run-smoke/1.21.1/logs/latest.log: the same two markers
 - build/distributions/: both 0.1.0 release JARs
+- run-smoke/<version>/logs/: create/restore damage markers (latest.log or rotated log)
 
 Generated logs, test worlds, build outputs, and downloaded reference sources
 are ignored by Git. Reproduction commands and required test-directory setup
@@ -98,8 +121,8 @@ logs. A later Assimp smoke log therefore need not contain the earlier TaCZ marke
 - Linux/macOS runtime. Their native artifacts are packaged only.
 - PhysicsMod shared-SDK coexistence. Its presence currently disables the scene.
 - RigWorks physics-component import, moving-body player collision, production
-  terrain updates, structural fracture, persistent damage/fragments, runtime
-  mesh replacement/texture transfer and full destruction synchronization.
+  terrain updates, structural fracture and persistent detached fragments.
+- Client visuals/texture seams and multiplayer delivery of implemented damage snapshots.
 - LookDev GUI export and KubeJS script execution in an interactive game. Their
   shared Java/configuration/geometry paths compile and have component tests.
 - Shader-enhanced dust/flash, Iris/Oculus visuals and sustained shooting/debris

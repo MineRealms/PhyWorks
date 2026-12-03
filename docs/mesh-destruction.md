@@ -122,7 +122,7 @@ Study those designs; do not copy restricted module implementation into PhyWorks.
 - [x] Owned C++ geometry kernel and Java fallback queries.
 - [x] Actual TaCZ bullet ticks stop, penetrate and ricochet in isolated server checks.
 - [x] Multiple material layers and same-tick remaining-segment continuation in isolated actual TaCZ server tests.
-- [ ] Real tapered entry/exit tunnel with interior material and updated collision.
+- [x] Server gameplay tapered entry/exit tunnel with projected interior attributes and updated native projectile collision.
 - [ ] Accumulated structural damage, detachment, angular impulse and terrain settling.
 - [ ] Damage persistence, late-join topology and multiplayer visual verification.
 - [ ] Shader dust/flash path plus Minecraft particle fallback verified with both loaders.
@@ -133,8 +133,8 @@ The completed checks are intermediate foundations, not final acceptance.
 
 ## Current Component Verification
 
-`SolidGeometry` is an explicit resident-solid API, not yet automatically attached
-to the gameplay instance registry. Native and Java tests subtract a widening
+`SolidGeometry` is a resident-solid API, attached to eligible gameplay instances
+through opt-in `DestructionProfiles` and the Assimp bridge. Native and Java tests subtract a widening
 tunnel, reconstruct its output as a watertight solid, verify a ray through the
 hole and a hit on neighboring material, and verify volume conservation after a
 plane split. Invalid input preserves the last valid solid. Non-manifold/open
@@ -150,5 +150,10 @@ This is not yet the structural connectivity/automatic fracture system above.
 The TaCZ adapter now measures exact box or frozen mesh thickness, spends energy
 once per layer, and reuses TaCZ's entity/block order for the remaining flight time.
 Wood/steel layers, stop and ricochet are checked using actual transformed TaCZ
-bullets, not calls to the response math alone. The server emits bounded material
-particles; shader enhancement and full damage-revision replication remain open.
+bullets, not calls to the response math alone. Real TaCZ gameplay cuts now advance
+native collider revisions, save compressed damage separately from frozen assets,
+and restore two holes after server restart on both loaders. Tracking snapshots and
+client cached-mesh replacement are implemented, but connected-client visuals,
+late join and Iris/Oculus still need runtime acceptance. Player cubes remain frozen.
+The server emits bounded material particles; shader enhancement remains open.
+Configuration, limits and known gaps are documented in `destruction-profiles.md`.

@@ -2,8 +2,8 @@
 
 `geometry.MeshDamageInstance` is an engine-neutral, per-instance/per-material
 damage primitive. It is independent of TaCZ, levels and AssimpLoader. Gameplay,
-persistence and replication must explicitly adopt its revisions; creating one
-does not automatically replace a Showcase model.
+persistence and replication explicitly adopt its revisions. The optional Assimp
+adapter now does this for enabled destruction profiles; see `destruction-profiles.md`.
 
 ## Lifetime
 
@@ -16,7 +16,9 @@ does not automatically replace a Showcase model.
    authoritative commands for retry in the gameplay layer.
 4. The worker creates a resident source BVH and solid on first use. Subsequent
    jobs use native copy-on-write candidates. It prepares tapered subtraction,
-   attribute transfer and a query BVH before publishing a ready result.
+   attribute transfer, a query BVH and a bounded compressed snapshot before
+   publishing a ready result. `restore(revision, encoded, executor)` reconstructs
+   saved topology directly, validating the solid's volume before commit.
 5. Between physics steps, call `commitReady(install)` on the owner thread. The
    callback prepares collision/render/save/network data before retiring the
    previous collider. Throwing rejects the candidate and preserves old geometry.
@@ -51,11 +53,12 @@ when the last user is removed, while retaining data shared by other instances.
 
 ## Verification
 
-On 2026-12-03, CTest and 25 Java tests per version passed with no skips. Transaction
+On 2026-12-03, CTest and 31 Java tests per version passed with no skips. Transaction
 tests perform two CSG cuts and install their meshes into real PhysX scenes. Rays
 pass through holes while neighboring material remains. Other checks cover delayed
 commit, installation rollback, stale revisions, queue rejection, open-mesh failure,
 unload during queued work, UV/color transfer, tunnel normals and solid roundtrip.
 
-These are component checks. Connected-client rendering, persistence, multiplayer
+Dedicated-server tests also perforate real Assimp instances with TaCZ, save and
+restart the same world on both loaders. Connected-client rendering, multiplayer
 topology delivery and automatic structural fracture remain separate acceptance gates.

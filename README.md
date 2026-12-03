@@ -13,8 +13,9 @@
 - 可选 AssimpLoader 桥接：每个 profile 独立选择 `CUBE` 或 `MESH`，原始静态子网格按材质键接入 PhysX；同 profile 实例复用烹制缓存，卸载实例时移除刚体。
 - 数据包/Java/KubeJS 配置物理材料和弹丸参数；射线命中返回子网格及完整物理材料，盒体和三角网格可查询材料出口。
 - 可选 TaCZ 动能弹适配：停止、贯穿、跳弹、每 tick 有限次剩余线段续行；保留原有可取消事件和实体命中顺序。爆炸弹仍交给 TaCZ 自己处理。
-- 自有 C++ 几何模块：不可变 BVH、批量厚度查询、盒体并集出口；固定 Manifold 3.5.4 后实现闭合 Mesh 锥形孔减法、断面分割。ABI 3 增加最近表面属性投影；`MeshDamageInstance` 支持后台候选生成、revision 提交与失败回滚，尚未自动改写游戏实例。线程与接入约束见 [损伤事务](docs/damage-transactions.md)。
-- LookDev 扩展：Collision、Materials、Ballistics、Debug 面板，预览缓存、原始 glTF 几何和服务端数据包导出；原版粒子按材质和耗散能量生成，受每维度每 tick 预算限制。
+- 自有 C++ 几何模块：不可变 BVH、批量厚度查询、盒体并集出口；固定 Manifold 3.5.4 后实现闭合 Mesh 锥形孔减法、断面分割。ABI 3 增加最近表面属性投影；`MeshDamageInstance` 支持后台候选生成、revision 提交与失败回滚。线程与接入约束见 [损伤事务](docs/damage-transactions.md)。
+- 可选 Mesh 破坏：TaCZ 穿透后异步生成真实锥形孔、最近表面 UV/颜色和原生碰撞；普通世界存档保存压缩 revision，重启恢复；向追踪玩家限速发送快照，客户端缓存替换网格。配置与验收边界见 [破坏 profile](docs/destruction-profiles.md)。
+- LookDev 扩展：Collision、Materials、Ballistics、Destruction、Debug 面板，预览缓存、原始 glTF 几何和服务端数据包导出；原版粒子按材质和耗散能量生成，受每维度每 tick 预算限制。
 
 ## 游戏内诊断
 
@@ -55,7 +56,7 @@ API 使用米、千克、秒；Box 尺寸为半边长。每个场景使用局部
 
 同一世界中可混用两种模式。Assimp 碰撞 profile 中的 `physicsMode` 默认为 `CUBE`，设为 `MESH` 则使用原始静态三角网格。两种模式下玩家移动均使用 AssimpLoader 冻结的 cube；切换模式、网格规则与材料只在下次服务器启动或单人重新进世界时生效。
 
-配置格式、Java/KubeJS 示例、缓存及限制见 [模型与材料接入](docs/assimp-modes.md)。Showcase 的刀具保留 CUBE，PBR 球采用 MESH，并分别绑定玻璃/钢材。动态凹形物体需分解为多个凸包；网格破坏的游戏内替换、纹理、存档和拓扑同步仍需完成。
+配置格式、Java/KubeJS 示例、缓存及限制见 [模型与材料接入](docs/assimp-modes.md)。Showcase 的刀具保留 CUBE，PBR 球采用 MESH，并分别绑定玻璃/钢材。破坏须另外启用 [破坏 profile](docs/destruction-profiles.md)；动态凹形物体需分解为多个凸包，结构断裂和碎片同步仍需完成。
 
 ## 构建与测试
 
@@ -84,9 +85,13 @@ build 会运行真实 PhysX JUnit 测试，以及 releaseNativeSmoke：后者仅
 .\gradlew.bat :1.21.1-neoforge:runServer -PserverSmoke '-PserverGameDir=run-smoke/1.21.1' --console=plain
 .\gradlew.bat :1.20.1-forge:runServer -PwithTacz -PserverTaczSmoke '-PserverGameDir=run-smoke/1.20.1' --console=plain
 .\gradlew.bat :1.21.1-neoforge:runServer -PwithTacz -PserverTaczSmoke '-PserverGameDir=run-smoke/1.21.1' --console=plain
+.\gradlew.bat :1.20.1-forge:runServer -PwithAssimpLoader -PwithTacz -PserverDamageSmoke '-PdamageSmokePhase=create' '-PserverGameDir=run-smoke/1.20.1' --console=plain
+.\gradlew.bat :1.20.1-forge:runServer -PwithAssimpLoader -PwithTacz -PserverDamageSmoke '-PdamageSmokePhase=restore' '-PserverGameDir=run-smoke/1.20.1' --console=plain
 ```
 
 serverSmoke 只允许 project/run-smoke/ 内的目录。它验证原生场景，再通过真实服务器 tick 推进演示，检查刚体落地/显示实体姿态/240 次步进，然后停止测试服务器。缺少成功标记或出现失败标记时 Gradle 任务失败。
+
+Mesh 破坏测试先 create 后 restore，必须使用同一个测试世界；NeoForge 改用对应任务和 run-smoke/1.21.1 目录。它用真实 TaCZ 子弹在实例上生成两个孔，再重启验证稳定 UUID、revision 和孔洞碰撞。两版本均通过；本测试没有连接图形客户端。
 
 ## 验证结果
 
@@ -106,9 +111,9 @@ serverSmoke 只允许 project/run-smoke/ 内的目录。它验证原生场景，
 
 ## 后续阶段
 
-1. 将 C++ 损伤结果按 revision 原子替换游戏实例的渲染、挡弹和玩家碰撞。
-2. 内部表面的 UV/颜色转移、支撑连接与累计结构损伤、带转矩的碎片落地。
-3. 破坏状态保存、晚加入玩家快照、移动碎片插值和正式区块碰撞更新。
+1. 验收客户端损伤网格、内部纹理和晚加入快照；将损伤修订接入玩家移动碰撞。
+2. 支撑连接与累计结构损伤、带转矩的碎片落地。
+3. 移动碎片保存与插值、正式区块碰撞更新。
 4. 独立 shader 尘土/火光能力、Iris/Oculus 与多人实际验证、持续射击性能测量。
 5. RigWorks Unity Rigidbody/Collider/Joint 清单转换，爆炸对注册物理体的冲量/破坏联动。
 
