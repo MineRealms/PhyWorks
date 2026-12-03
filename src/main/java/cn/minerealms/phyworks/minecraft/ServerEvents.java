@@ -18,6 +18,10 @@ public final class ServerEvents {
         smokeTicks = 0;
         if(System.getProperty("phyworks.damageSmoke")!=null)cn.minerealms.phyworks.compat.assimploader.DamageSmoke.configure();
         ServerPhysics.start(event.getServer());
+        if(System.getProperty("phyworks.performanceSmoke")!=null){
+            try{PerformanceSmoke.start(event.getServer().overworld());}
+            catch(RuntimeException|LinkageError failure){PhyWorks.LOGGER.error("PHYWORKS_PERFORMANCE_FAIL startup",failure);event.getServer().halt(false);}
+        }
         if(System.getProperty("phyworks.damageSmoke")!=null){
             try{cn.minerealms.phyworks.compat.assimploader.DamageSmoke.start(event.getServer().overworld());}
             catch(RuntimeException|LinkageError failure){PhyWorks.LOGGER.error("PHYWORKS_DAMAGE_FAIL startup",failure);event.getServer().halt(false);}
@@ -77,6 +81,7 @@ public final class ServerEvents {
 
     private static void tickLevel(ServerLevel level) {
         ServerPhysics.tick(level);
+        if(System.getProperty("phyworks.performanceSmoke")!=null)PerformanceSmoke.tick(level);
         if(System.getProperty("phyworks.damageSmoke")!=null)cn.minerealms.phyworks.compat.assimploader.DamageSmoke.tick(level);
         if (level == smokeLevel && ++smokeTicks >= 80) {
             try {

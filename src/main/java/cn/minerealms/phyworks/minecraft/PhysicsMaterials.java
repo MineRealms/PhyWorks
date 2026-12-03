@@ -47,6 +47,10 @@ public final class PhysicsMaterials {
             if (next.size() < 128 || next.containsKey(entry.getKey())) next.put(entry.getKey(), entry.getValue());
             else PhyWorks.LOGGER.error("Physics material limit reached; skipping {}", entry.getKey());
         });
+        cn.minerealms.phyworks.compat.kubejs.ScriptPhysicsDefinitions.materials().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{
+            if(next.size()<128||next.containsKey(entry.getKey()))next.put(entry.getKey(),entry.getValue());
+            else PhyWorks.LOGGER.error("Physics material limit reached; skipping script {}",entry.getKey());
+        });
         server.getResourceManager().listResources("phyworks_materials", id -> id.getPath().endsWith(".json"))
                 .entrySet().stream().sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(Object::toString)))
                 .limit(128).forEach(entry -> {

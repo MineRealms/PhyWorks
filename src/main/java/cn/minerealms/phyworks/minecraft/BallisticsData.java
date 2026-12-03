@@ -29,6 +29,10 @@ public final class BallisticsData {
 
     static synchronized void start(MinecraftServer server) {
         Map<String, JsonObject> data = new LinkedHashMap<>(JAVA);
+        cn.minerealms.phyworks.compat.kubejs.ScriptPhysicsDefinitions.ballistics().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{
+            if(data.size()<256||data.containsKey(entry.getKey()))data.put(entry.getKey(),entry.getValue());
+            else PhyWorks.LOGGER.error("Ballistic limit reached; skipping script {}",entry.getKey());
+        });
         server.getResourceManager().listResources("phyworks_ballistics", key -> key.getPath().endsWith(".json"))
                 .entrySet().stream().sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(Object::toString)))
                 .limit(256).forEach(entry -> {

@@ -50,6 +50,10 @@ public final class DestructionProfiles {
     }
     static synchronized void start(MinecraftServer server) {
         Map<String, Policy> next = new LinkedHashMap<>(JAVA);
+        cn.minerealms.phyworks.compat.kubejs.ScriptPhysicsDefinitions.destruction().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{
+            if(next.size()<256||next.containsKey(entry.getKey()))next.put(entry.getKey(),entry.getValue());
+            else PhyWorks.LOGGER.error("Destruction limit reached; skipping script {}",entry.getKey());
+        });
         server.getResourceManager().listResources("phyworks_destruction", key -> key.getPath().endsWith(".json"))
                 .entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparing(Object::toString))).limit(256).forEach(entry -> {
                     String path = entry.getKey().getPath();

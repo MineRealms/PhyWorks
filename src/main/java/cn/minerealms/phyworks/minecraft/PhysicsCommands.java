@@ -44,7 +44,18 @@ final class PhysicsCommands {
                     DebugDemo.clear(level, ServerPhysics.world(level));
                     return "PhyWorks demo bodies cleared";
                 })))
-                .then(Commands.literal("ray").executes(context -> run(context.getSource(), () -> {
+                .then(Commands.literal("ray")
+                        .then(Commands.literal("trace").then(Commands.argument("enabled",BoolArgumentType.bool()).executes(context->run(context.getSource(),()->BallisticDebug.trace(context.getSource().getPlayerOrException(),BoolArgumentType.getBool(context,"enabled"))))))
+                        .then(Commands.literal("history").executes(context->run(context.getSource(),()->BallisticDebug.history(context.getSource().getPlayerOrException()))))
+                        .then(Commands.literal("clear").executes(context->run(context.getSource(),()->BallisticDebug.clear(context.getSource().getPlayerOrException()))))
+                        .then(Commands.literal("predict").then(Commands.argument("ammo",net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                .then(Commands.argument("speed_mps",com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(.1,5000))
+                                        .then(Commands.argument("range_m",com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(.1,256))
+                                                .executes(context->run(context.getSource(),()->BallisticDebug.predict(context.getSource().getPlayerOrException(),
+                                                        net.minecraft.commands.arguments.ResourceLocationArgument.getId(context,"ammo").toString(),
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context,"speed_mps"),
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context,"range_m"))))))))
+                        .executes(context -> run(context.getSource(), () -> {
                     var player = context.getSource().getPlayerOrException();
                     var eye = player.getEyePosition();
                     var end = eye.add(player.getLookAngle().scale(16));

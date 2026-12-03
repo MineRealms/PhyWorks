@@ -26,6 +26,10 @@ if (project.hasProperty('serverTaczSmoke') && (!project.hasProperty('withTacz') 
         || !serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
     throw new GradleException('serverTaczSmoke requires withTacz and a directory under run-smoke/')
 }
+if(project.hasProperty('serverPerformanceSmoke')&&(!project.hasProperty('serverGameDir')
+        ||!serverDirectory.toPath().toAbsolutePath().normalize().startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
+    throw new GradleException('serverPerformanceSmoke requires serverGameDir under run-smoke/')
+}
 if (project.hasProperty('serverDamageSmoke') && (!project.hasProperty('withTacz') || !project.hasProperty('withAssimpLoader')
         || !project.hasProperty('serverGameDir') || !serverDirectory.toPath().toAbsolutePath().normalize()
         .startsWith(rootProject.projectDir.toPath().resolve('run-smoke').toAbsolutePath().normalize()))) {
@@ -90,6 +94,8 @@ if (forge) {
             server {
                 server(); gameDirectory = serverDirectory; programArgument '--nogui'
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+                if (project.hasProperty('serverPerformanceSmoke')) systemProperty 'phyworks.performanceSmoke', project.findProperty('performanceSmokePhase') ?: 'create'
+                if (project.hasProperty('withKubeJS') && project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.kubejsSmoke', 'true'
                 if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
                 if (project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.taczSmoke', 'true'
                 if (project.hasProperty('serverDamageSmoke')) systemProperty 'phyworks.damageSmoke', project.findProperty('damageSmokePhase') ?: 'create'
@@ -106,6 +112,8 @@ if (forge) {
             server {
                 server(); gameDirectory = serverDirectory; programArgument '--nogui'
                 if (project.hasProperty('serverSmoke')) systemProperty 'phyworks.serverSmoke', 'true'
+                if (project.hasProperty('serverPerformanceSmoke')) systemProperty 'phyworks.performanceSmoke', project.findProperty('performanceSmokePhase') ?: 'create'
+                if (project.hasProperty('withKubeJS') && project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.kubejsSmoke', 'true'
                 if (project.hasProperty('serverAssimpSmoke')) systemProperty 'phyworks.assimpBridgeSmoke', 'true'
                 if (project.hasProperty('serverTaczSmoke')) systemProperty 'phyworks.taczSmoke', 'true'
                 if (project.hasProperty('serverDamageSmoke')) systemProperty 'phyworks.damageSmoke', project.findProperty('damageSmokePhase') ?: 'create'
@@ -120,6 +128,8 @@ repositories {
     mavenCentral()
     maven { url = 'https://maven.neoforged.net/releases' }
     maven { url = 'https://api.modrinth.com/maven' }
+    maven { url = 'https://maven.latvian.dev/releases'; content { includeGroup 'dev.latvian.mods' } }
+    maven { url = 'https://maven.architectury.dev'; content { includeGroup 'dev.architectury' } }
 }
 
 configurations {
@@ -131,6 +141,23 @@ configurations {
 }
 
 dependencies {
+    if(forge){
+        modCompileOnly('dev.latvian.mods:kubejs-forge:2001.6.5-build.26'){transitive=false}
+        modCompileOnly('dev.latvian.mods:rhino-forge:2001.2.2-build.17'){transitive=false}
+        modCompileOnly('dev.architectury:architectury-forge:9.1.12'){transitive=false}
+        if(project.hasProperty('withKubeJS')){
+            modRuntimeOnly('dev.latvian.mods:kubejs-forge:2001.6.5-build.26'){transitive=false}
+            modRuntimeOnly('dev.latvian.mods:rhino-forge:2001.2.2-build.17'){transitive=false}
+            modRuntimeOnly('dev.architectury:architectury-forge:9.1.12'){transitive=false}
+        }
+    }else{
+        compileOnly('dev.latvian.mods:kubejs-neoforge:2101.7.2-build.381'){transitive=false}
+        compileOnly('dev.latvian.mods:rhino:2101.2.7-build.85'){transitive=false}
+        if(project.hasProperty('withKubeJS')){
+            runtimeOnly('dev.latvian.mods:kubejs-neoforge:2101.7.2-build.381'){transitive=false}
+            runtimeOnly('dev.latvian.mods:rhino:2101.2.7-build.85'){transitive=false}
+        }
+    }
     if (forge) annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
     if (project.hasProperty('withTacz')) {
         def tacz = "maven.modrinth:SzzJttH8:${project.findProperty('taczVersion') ?: (forge ? '4yAbMXbz' : 'tJiZL0He')}"
@@ -173,6 +200,15 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+if(project.hasProperty('withKubeJS')&&project.hasProperty('serverTaczSmoke')) {
+    def prepareKubeSmoke=tasks.register('prepareKubeJSSmoke',Copy){
+        from(rootProject.file('examples/kubejs/acceptance.js'))
+        into(new File(serverDirectory,'kubejs/server_scripts'))
+        rename { 'phyworks_acceptance.generated.js' }
+    }
+    tasks.matching { it.name=='runServer' }.configureEach { dependsOn prepareKubeSmoke }
+}
+
 stonecutter.tasks.configureSource(sourceSets.test)
 
 def metadata = [mod_id: mod_id, mod_name: mod_name, mod_version: mod_version,
@@ -208,9 +244,13 @@ tasks.withType(Test).configureEach {
 }
 
 tasks.named('runServer') {
-    if (project.hasProperty('serverSmoke') || project.hasProperty('serverAssimpSmoke') || project.hasProperty('serverTaczSmoke') || project.hasProperty('serverDamageSmoke')) {
+    if (project.hasProperty('serverSmoke') || project.hasProperty('serverAssimpSmoke') || project.hasProperty('serverTaczSmoke') || project.hasProperty('serverDamageSmoke') || project.hasProperty('serverPerformanceSmoke')) {
         doLast {
             def log = new File(serverDirectory, 'logs/latest.log').getText('UTF-8')
+            if(project.hasProperty('serverPerformanceSmoke')&&(!log.contains('PHYWORKS_PERFORMANCE_PASS')||log.contains('PHYWORKS_PERFORMANCE_FAIL')))
+                throw new GradleException('PhyWorks performance smoke failed; inspect '+serverDirectory+'/logs/latest.log')
+            if(project.hasProperty('serverTaczSmoke')&&project.hasProperty('withKubeJS')&&!log.contains('PHYWORKS_KUBEJS_PASS'))
+                throw new GradleException('PhyWorks KubeJS smoke failed; inspect '+serverDirectory+'/logs/latest.log')
             if(project.hasProperty('serverDamageSmoke')) {
                 def phase=(project.findProperty('damageSmokePhase') ?: 'create').toString().toUpperCase(java.util.Locale.ROOT)
                 if(!log.contains('PHYWORKS_DAMAGE_'+phase+'_PASS') || log.contains('PHYWORKS_DAMAGE_FAIL'))

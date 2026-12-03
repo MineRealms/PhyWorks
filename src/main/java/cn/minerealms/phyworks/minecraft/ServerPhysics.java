@@ -24,6 +24,7 @@ public final class ServerPhysics {
     public static void start(MinecraftServer activeServer) {
         server = activeServer;
         performance=PerformanceWorldData.get(activeServer).mode();
+        BallisticDebug.reset();
         cn.minerealms.phyworks.network.PhysicsNetworking.reset();
         PhyWorks.LOGGER.info("PhyWorks geometry: {}",cn.minerealms.phyworks.geometry.NativeGeometry.status());
         PhysicsMaterials.start(activeServer);
@@ -111,6 +112,7 @@ public final class ServerPhysics {
             BallisticsData.stop();
             DestructionProfiles.stop();
             ImpactEffects.clear();
+            BallisticDebug.reset();
             debug = false;
             server = null;
             unavailable = "Server has stopped";

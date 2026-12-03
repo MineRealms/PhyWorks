@@ -104,10 +104,14 @@ public final class TaczPhysicsBridge {
                 }
             }
         } catch (IllegalArgumentException outsideScene) { return original(level, context); }
-        if (nativeHit.isEmpty()) return vanilla;
+        if (nativeHit.isEmpty()) {
+            cn.minerealms.phyworks.minecraft.BallisticDebug.flight(level,bullet.getUUID(),start,vanilla.getType()==HitResult.Type.MISS?end:vector(vanilla.getLocation()));return vanilla;
+        }
         RayHit hit = nativeHit.get();
         if (vanilla.getType() != HitResult.Type.MISS
-                && from.distanceToSqr(vanilla.getLocation()) <= from.distanceToSqr(vec(hit.position()))) return vanilla;
+                && from.distanceToSqr(vanilla.getLocation()) <= from.distanceToSqr(vec(hit.position()))) {
+            cn.minerealms.phyworks.minecraft.BallisticDebug.flight(level,bullet.getUUID(),start,vector(vanilla.getLocation()));return vanilla;
+        }
         shot.hit = hit;
         BlockPos anchor = ModList.get().isLoaded("assimploader") ? AssimpCollisionBridge.position(level, hit.body()) : null;
         if (anchor == null) anchor = BlockPos.containing(vec(hit.position()));
@@ -147,11 +151,15 @@ public final class TaczPhysicsBridge {
             exitPoint = exit.get().position(); thickness = exitPoint.subtract(entry).length();
         }
         ProjectileSpec spec = BallisticsData.projectile(ammoId, gunId);
-        var result = ImpactSolver.solve(spec, hit.material(), incoming, hit.normal(), thickness, settings);
+        var contact=new cn.minerealms.phyworks.ballistics.ImpactHooks.Contact(level,bullet.getUUID(),ammoId,gunId,hit,incoming,thickness,.5*spec.massKg()*incoming.length()*incoming.length());
+        var hook=cn.minerealms.phyworks.ballistics.ImpactHooks.before(contact);
+        var result = ImpactSolver.solve(spec, hit.material(), incoming, hit.normal(), thickness, hook.settings(settings));
         if (++shot.interactions > settings.maxInteractions()||exact!=null&&!exact.found()) {
             result = new ImpactSolver.Result(ImpactSolver.Response.STOP, Vector3.ZERO,
                     incoming.scale(spec.massKg()), result.incomingEnergyJ(), 0, result.resistanceJ());
         }
+        if(hook.impulseScale()!=1)result=new ImpactSolver.Result(result.response(),result.velocityMps(),result.impulseNs().scale(hook.impulseScale()),
+                result.incomingEnergyJ(),result.remainingEnergyJ(),result.resistanceJ());
         hits++;
         if (settings.impulse()) {
             try { world.impulseAt(hit.body(), entry, result.impulseNs()); }
@@ -181,8 +189,11 @@ public final class TaczPhysicsBridge {
         }
         shot.damageScale *= (float) result.damageScale();
         shot.pending.add(new PendingImpact(hit, result));
-        if(ModList.get().isLoaded("assimploader") && exact!=null && exact.found())
-            AssimpCollisionBridge.impact(level,hit,exitPoint,spec,result);
+        if(cn.minerealms.phyworks.minecraft.BallisticDebug.enabled())cn.minerealms.phyworks.minecraft.BallisticDebug.hit(level,bullet.getUUID(),vector(shot.segmentStart),hit,result,thickness);
+        boolean queued=false;
+        if(hook.destruction()&&ModList.get().isLoaded("assimploader") && exact!=null && exact.found())
+            queued=AssimpCollisionBridge.impact(level,hit,exitPoint,spec,result);
+        cn.minerealms.phyworks.ballistics.ImpactHooks.after(new cn.minerealms.phyworks.ballistics.ImpactHooks.After(contact,result,queued));
         if (settings.particles()) cn.minerealms.phyworks.minecraft.ImpactEffects.emit(level, entry, hit.normal(), hit.material(), result);
         if (settings.logHits()) PhyWorks.LOGGER.info("TACZ impact: ammo={}, gun={}, part={}, material={}, response={}, E={}J -> {}J, path={}m",
                 ammoId, gunId, hit.part(), hit.materialId(), result.response(), result.incomingEnergyJ(), result.remainingEnergyJ(), thickness);

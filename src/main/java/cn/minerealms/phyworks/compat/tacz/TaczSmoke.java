@@ -65,6 +65,7 @@ public final class TaczSmoke {
             fast.discard();
         } finally {world.removeBody(front);world.removeBody(back);}
         PhyWorks.LOGGER.info("PHYWORKS_TACZ_PASS realBulletTick STOP/PENETRATE/RICOCHET, remaining-time multilayer continuation, no double charge; {}",TaczPhysicsBridge.status());
+        if(Boolean.getBoolean("phyworks.kubejsSmoke"))cn.minerealms.phyworks.compat.kubejs.KubeJSSmoke.verify();
     }
 
     private static Projectile bullet(ServerLevel level,Vector3 position,Vector3 velocity) {
