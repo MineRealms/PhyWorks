@@ -25,6 +25,7 @@ public final class SurfaceProjector implements AutoCloseable {
     public synchronized SurfaceMesh transfer(SolidGeometry.Mesh target) {
         if (closed) throw new IllegalStateException("Surface projector is closed");
         float[] input = target.vertices(); int[] faces = target.triangles();
+        if(input.length==0&&faces.length==0&&target.volumeM3()==0)return SurfaceMesh.empty();
         if (input.length < 9 || input.length % 3 != 0 || input.length > 2_250_000
                 || faces.length == 0 || faces.length % 3 != 0 || faces.length > 750_000)
             throw new IllegalArgumentException("Invalid target topology budget");

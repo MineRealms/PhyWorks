@@ -22,8 +22,17 @@ public final class SupportFracture {
         public Load {Objects.requireNonNull(bond);Objects.requireNonNull(contact);Objects.requireNonNull(impulse);
             if(!Double.isFinite(depositedJ)||depositedJ<0||depositedJ>1e12||impulse.length()>1e8)throw new IllegalArgumentException("Invalid support load");}
     }
-    public record Fragment(SolidGeometry.Mesh topology,SurfaceMesh surface,Vector3 center,Vector3 contact,Vector3 impulse) {
-        public Fragment {Objects.requireNonNull(topology);Objects.requireNonNull(surface);Objects.requireNonNull(center);Objects.requireNonNull(contact);Objects.requireNonNull(impulse);}
+    public record Fragment(int id,int parentId,int generation,SolidGeometry.Mesh topology,SurfaceMesh surface,Vector3 center,Vector3 contact,Vector3 impulse) {
+        public Fragment(SolidGeometry.Mesh topology,SurfaceMesh surface,Vector3 center,Vector3 contact,Vector3 impulse){
+            this(1,0,1,topology,surface,center,contact,impulse);
+        }
+        public Fragment {
+            Objects.requireNonNull(topology);Objects.requireNonNull(surface);Objects.requireNonNull(center);Objects.requireNonNull(contact);Objects.requireNonNull(impulse);
+            if(id<=0||id>1_000_000||parentId<0||parentId>1_000_000||id==parentId||generation<1||generation>8
+                    ||!Double.isFinite(topology.volumeM3())||topology.volumeM3()<=0||topology.volumeM3()>1e12
+                    ||topology.vertexCount()<3||surface.vertices().length<9||center.length()>16384||contact.length()>16384||impulse.length()>1e8)
+                throw new IllegalArgumentException("Invalid fragment identity or geometry");
+        }
         public long byteSize(){return topology.byteSize()+surface.byteSize();}
     }
     public record Split(SolidGeometry anchored,Fragment fragment,double supportAreaM2) implements AutoCloseable {
@@ -60,10 +69,7 @@ public final class SupportFracture {
         return weighted.scale(1/volume6);
     }
     public static float[] convexPoints(Fragment fragment){
-        float[] source=fragment.topology().vertices();int count=source.length/3;
-        if(count>4096)throw new IllegalArgumentException("Fragment needs an authored convex decomposition above 4096 source points");
-        for(int i=0;i<count;i++){source[i*3]-=(float)fragment.center().x();source[i*3+1]-=(float)fragment.center().y();source[i*3+2]-=(float)fragment.center().z();}
-        return source;
+        return ConservativeConvexPoints.centered(fragment.topology().vertices(),fragment.center());
     }
     private static Vector3 point(float[] v,int i){return new Vector3(v[i*3],v[i*3+1],v[i*3+2]);}
     private static double dot(Vector3 a,Vector3 b){return a.x()*b.x()+a.y()*b.y()+a.z()*b.z();}

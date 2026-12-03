@@ -8,6 +8,31 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class SurfaceProjectorTest {
+    @Test void repeatedCrossingTunnelsDoNotStretchRenderPositionsBeyondTheSolid() {
+        assumeTrue(NativeGeometry.available(), NativeGeometry.status());
+        float[] points={-.5f,-.5f,-.5f,.5f,-.5f,-.5f,.5f,.5f,-.5f,-.5f,.5f,-.5f,
+                -.5f,-.5f,.5f,.5f,-.5f,.5f,.5f,.5f,.5f,-.5f,.5f,.5f};
+        int[] faces={0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,3,7,6,3,6,2,0,4,7,0,7,3,1,2,6,1,6,5};
+        try(var solid=SolidGeometry.mesh(points,faces);var projector=new SurfaceProjector(new SurfaceMesh(points,faces,null,null,null))){
+            for(int shot=0;shot<48;shot++){
+                double y=-.35+(shot/8)*.14,z=-.35+(shot%8)*.1;
+                solid.cutTunnel(new Vector3(-.5,y,z),new Vector3(.5,y+.04,z+.03),.018,.035,16);
+            }
+            var topology=solid.snapshot();var surface=projector.transfer(topology);
+            float[] original=topology.vertices(),rendered=surface.vertices();int[] indices=topology.triangles();
+            assertTrue(topology.triangleCount()>1000,"Exercise the accumulated high-detail render path");
+            assertEquals(indices.length*3,rendered.length);
+            for(int corner=0;corner<indices.length;corner++)for(int axis=0;axis<3;axis++){
+                float coordinate=rendered[corner*3+axis];
+                assertEquals(original[indices[corner]*3+axis],coordinate,0,"Projection must preserve each CSG triangle corner");
+                assertTrue(coordinate>=-.50001f&&coordinate<=.50001f,"A subtractive cut cannot extend source bounds");
+            }
+            try(var rebuilt=SolidGeometry.mesh(rendered,surface.triangles())){
+                assertEquals(topology.volumeM3(),rebuilt.volumeM3(),1e-6,"Projected render soup remains the same closed solid");
+            }
+        }
+    }
+
     @Test void cutInteriorUsesNearestSourceUvAndGeometricNormalsAndRoundtripsAsSolid() {
         assumeTrue(NativeGeometry.available(), NativeGeometry.status());
         float[] points = {-.5f,-.5f,-.5f,.5f,-.5f,-.5f,.5f,.5f,-.5f,-.5f,.5f,-.5f,

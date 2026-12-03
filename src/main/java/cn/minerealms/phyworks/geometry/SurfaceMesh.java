@@ -3,8 +3,9 @@ package cn.minerealms.phyworks.geometry;
 /** Immutable model-local render/collision snapshot. Optional attributes use empty arrays. */
 public record SurfaceMesh(float[] vertices, int[] triangles, float[] normals, float[] texCoords, float[] colors) {
     public SurfaceMesh {
-        if (vertices == null || vertices.length < 9 || vertices.length % 3 != 0 || vertices.length > 2_250_000
-                || triangles == null || triangles.length < 3 || triangles.length % 3 != 0 || triangles.length > 750_000)
+        if (vertices == null || vertices.length % 3 != 0 || vertices.length > 2_250_000
+                || triangles == null || triangles.length % 3 != 0 || triangles.length > 750_000
+                || (vertices.length == 0) != (triangles.length == 0) || vertices.length != 0 && vertices.length < 9)
             throw new IllegalArgumentException("Surface mesh exceeds its topology budget");
         vertices = vertices.clone(); triangles = triangles.clone();
         for (float value : vertices) if (!Float.isFinite(value) || Math.abs(value) > 8192)
@@ -30,4 +31,6 @@ public record SurfaceMesh(float[] vertices, int[] triangles, float[] normals, fl
     @Override public float[] texCoords() { return texCoords.clone(); }
     @Override public float[] colors() { return colors.clone(); }
     public long byteSize() { return 4L * (vertices.length + triangles.length + normals.length + texCoords.length + colors.length); }
+    public static SurfaceMesh empty(){return new SurfaceMesh(new float[0],new int[0],null,null,null);}
+    public boolean isEmpty(){return triangles.length==0;}
 }
