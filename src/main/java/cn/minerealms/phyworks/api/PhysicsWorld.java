@@ -13,6 +13,10 @@ public interface PhysicsWorld extends AutoCloseable {
     void velocity(BodyHandle handle,Vector3 linear,Vector3 angular,boolean sleeping);
     void kinematicTarget(BodyHandle handle, Vector3 position, Rotation rotation);
     Optional<RayHit> raycast(Vector3 start, Vector3 end);
+    /** Nonzero bit mask, initially 1. Affects ray selection only; physical collision filtering remains unchanged. */
+    void queryLayer(BodyHandle body,int layerMask);
+    /** Select bodies sharing any mask bit; zero selects none. The two-argument overload includes every layer. */
+    Optional<RayHit> raycast(Vector3 start,Vector3 end,int layerMask);
     /** Exact local material exit when this backend owns the shape; empty means use the caller's open-surface policy. */
     default Optional<Vector3> materialExit(RayHit entry, Vector3 direction, double limitM) { return Optional.empty(); }
     /** Change integration quality without replacing bodies or resetting their motion. */

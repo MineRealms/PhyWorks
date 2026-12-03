@@ -4,9 +4,12 @@ import cn.minerealms.phyworks.api.Vector3;
 import java.lang.ref.Cleaner;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
 
 /** One upload per frozen mesh/compound, shared by instances; explicit close at world teardown. */
 public final class FrozenGeometry implements AutoCloseable {
+    public record Contact(Vector3 position,Vector3 normal,double distance){}
     private static final Cleaner CLEANER = Cleaner.create();
     private static final double EPSILON = 1e-7;
     private final float[] values;
@@ -44,6 +47,50 @@ public final class FrozenGeometry implements AutoCloseable {
 
     public double exit(Vector3 from, Vector3 direction, double limit) {
         return exits(new double[]{from.x(),from.y(),from.z(),direction.x(),direction.y(),direction.z(),limit})[0];
+    }
+
+    /** Exact nearest front-facing triangle, in mesh-local coordinates. Box compounds use exit() instead. */
+    public Optional<Contact> raycast(Vector3 start,Vector3 normalizedDirection,double limitM){
+        return raycasts(new double[]{start.x(),start.y(),start.z(),normalizedDirection.x(),normalizedDirection.y(),normalizedDirection.z(),limitM}).get(0);
+    }
+
+    /** Up to 8192 rays, each start XYZ, normalized direction XYZ, limit. One JNI transfer per batch. */
+    public synchronized List<Optional<Contact>> raycasts(double[] rays){
+        if(closed)throw new IllegalStateException("Geometry is closed");
+        if(indices==null)throw new IllegalStateException("Exact surface raycast requires triangle geometry");
+        if(rays==null||rays.length%7!=0||rays.length>8192*7)throw new IllegalArgumentException("Invalid surface ray batch");
+        for(int i=0;i<rays.length;i+=7){
+            for(int j=0;j<7;j++)if(!Double.isFinite(rays[i+j]))throw new IllegalArgumentException("Nonfinite surface ray");
+            double norm=rays[i+3]*rays[i+3]+rays[i+4]*rays[i+4]+rays[i+5]*rays[i+5];
+            if(Math.abs(norm-1)>1e-5||rays[i+6]<=0||rays[i+6]>64
+                    ||Math.max(Math.abs(rays[i]),Math.max(Math.abs(rays[i+1]),Math.abs(rays[i+2])))>1_000_000)
+                throw new IllegalArgumentException("Invalid surface ray");
+        }
+        var result=new ArrayList<Optional<Contact>>(rays.length/7);
+        if(handle!=0){
+            double[] output=new double[rays.length];NativeGeometry.raycast(handle,rays,output);
+            for(int i=0;i<output.length;i+=7)result.add(Double.isInfinite(output[i])?Optional.empty():Optional.of(new Contact(
+                    new Vector3(output[i+1],output[i+2],output[i+3]),new Vector3(output[i+4],output[i+5],output[i+6]),output[i])));
+        }else for(int i=0;i<rays.length;i+=7)result.add(javaRaycast(rays,i));
+        return List.copyOf(result);
+    }
+
+    private Optional<Contact> javaRaycast(double[] ray,int r){
+        Vector3 start=new Vector3(ray[r],ray[r+1],ray[r+2]),dir=new Vector3(ray[r+3],ray[r+4],ray[r+5]);
+        double best=Double.POSITIVE_INFINITY;Vector3 normal=null;
+        for(int i=0;i<indices.length;i+=3){
+            Vector3 a=vertex(indices[i]),e1=vertex(indices[i+1]).subtract(a),e2=vertex(indices[i+2]).subtract(a),n=cross(e1,e2);
+            if(dot(n,dir)>=-1e-14)continue;
+            Vector3 p=cross(dir,e2);double determinant=dot(e1,p);
+            if(Math.abs(determinant)<1e-14)continue;
+            Vector3 t=start.subtract(a);double u=dot(t,p)/determinant;
+            if(u < -EPSILON||u>1+EPSILON)continue;
+            Vector3 q=cross(t,e1);double v=dot(dir,q)/determinant;
+            if(v < -EPSILON||u+v>1+EPSILON)continue;
+            double distance=dot(e2,q)/determinant;
+            if(distance>=0&&distance<=ray[r+6]&&distance<best){best=distance;normal=n.scale(1/n.length());}
+        }
+        return normal==null?Optional.empty():Optional.of(new Contact(start.add(dir.scale(best)),normal,best));
     }
 
     private double javaExit(double[] ray, int r) {

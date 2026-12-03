@@ -107,6 +107,25 @@ JNIEXPORT void JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_query
     }catch(const std::invalid_argument& e){failure(env,"java/lang/IllegalArgumentException",e.what());}
     catch(const std::exception& e){failure(env,"java/lang/IllegalStateException",e.what());}
 }
+JNIEXPORT void JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_raycast(JNIEnv* env,jclass,jlong handle,jdoubleArray rays,jdoubleArray output) {
+    try {
+        if(!rays||!output)throw std::invalid_argument("Missing surface ray arrays");
+        jsize count=env->GetArrayLength(rays);
+        if(count%7||count>8192*7||env->GetArrayLength(output)!=count)throw std::invalid_argument("Invalid surface ray batch");
+        std::shared_ptr<const phyworks::Geometry> geometry;
+        {std::lock_guard<std::mutex> lock(mutex);auto found=objects.find(handle);
+            if(found==objects.end())throw std::invalid_argument("Geometry handle is closed");geometry=found->second;}
+        std::vector<double> input(count),result(count);
+        env->GetDoubleArrayRegion(rays,0,count,input.data());
+        for(jsize i=0;i<count;i+=7){
+            const double* r=&input[i];auto contact=geometry->raycast({{r[0],r[1],r[2]},{r[3],r[4],r[5]},r[6]});
+            result[i]=contact.distance;result[i+1]=contact.position.x;result[i+2]=contact.position.y;result[i+3]=contact.position.z;
+            result[i+4]=contact.normal.x;result[i+5]=contact.normal.y;result[i+6]=contact.normal.z;
+        }
+        env->SetDoubleArrayRegion(output,0,count,result.data());
+    }catch(const std::invalid_argument& e){failure(env,"java/lang/IllegalArgumentException",e.what());}
+    catch(const std::exception& e){failure(env,"java/lang/IllegalStateException",e.what());}
+}
 JNIEXPORT jlong JNICALL Java_cn_minerealms_phyworks_geometry_NativeGeometry_createSolid(JNIEnv* env,jclass,jfloatArray vertices,jintArray triangles) {
     try {
         auto shape=std::make_shared<phyworks::Solid>(floats(env,vertices,2250000),indices(env,triangles,750000));

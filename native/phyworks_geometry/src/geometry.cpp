@@ -135,6 +135,38 @@ double Geometry::mesh_exit(uint32_t nodeIndex,const Ray& ray,double best) const 
     return best;
 }
 
+void Geometry::mesh_raycast(uint32_t nodeIndex,const Ray& ray,Contact& best) const {
+    const Node& node=nodes_[nodeIndex];double low,high;
+    if(!interval(node.bounds,ray,low,high)||low>best.distance)return;
+    if(!node.count){mesh_raycast(node.left,ray,best);mesh_raycast(node.right,ray,best);return;}
+    for(uint32_t i=node.begin;i<node.begin+node.count;++i){
+        size_t triangle=static_cast<size_t>(order_[i])*3;
+        auto vertex=[&](int j){size_t p=static_cast<size_t>(indices_[triangle+j])*3;return Vec3{vertices_[p],vertices_[p+1],vertices_[p+2]};};
+        Vec3 a=vertex(0),e1=sub(vertex(1),a),e2=sub(vertex(2),a),normal=cross(e1,e2);
+        if(dot(normal,ray.direction)>=-1e-14)continue;
+        Vec3 p=cross(ray.direction,e2);double determinant=dot(e1,p);
+        if(std::abs(determinant)<1e-14)continue;
+        Vec3 t=sub(ray.start,a);double u=dot(t,p)/determinant;
+        if(u<-epsilon||u>1+epsilon)continue;
+        Vec3 q=cross(t,e1);double v=dot(ray.direction,q)/determinant;
+        if(v<-epsilon||u+v>1+epsilon)continue;
+        double distance=dot(e2,q)/determinant;
+        if(distance<0||distance>ray.limit||distance>=best.distance)continue;
+        double length=std::sqrt(dot(normal,normal));
+        best={{ray.start.x+ray.direction.x*distance,ray.start.y+ray.direction.y*distance,ray.start.z+ray.direction.z*distance},
+              {normal.x/length,normal.y/length,normal.z/length},distance};
+    }
+}
+
+Contact Geometry::raycast(const Ray& ray) const {
+    if(boxes_)throw std::invalid_argument("Exact surface raycast requires triangle geometry");
+    if(!finite(ray.start)||!finite(ray.direction)||!std::isfinite(ray.limit)||ray.limit<=0||ray.limit>64
+            ||std::abs(dot(ray.direction,ray.direction)-1)>1e-5
+            ||std::max({std::abs(ray.start.x),std::abs(ray.start.y),std::abs(ray.start.z)})>1000000)
+        throw std::invalid_argument("Invalid surface ray");
+    Contact result;mesh_raycast(0,ray,result);return result;
+}
+
 void Geometry::box_intervals(uint32_t nodeIndex,const Ray& ray,std::vector<std::array<double,2>>& intervals) const {
     const Node& node=nodes_[nodeIndex];double low,high;
     if(!interval(node.bounds,ray,low,high))return;

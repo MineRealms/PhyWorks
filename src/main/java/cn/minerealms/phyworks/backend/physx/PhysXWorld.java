@@ -123,6 +123,7 @@ final class PhysXWorld implements PhysicsWorld {
                         localPose.setP(vector);
                         shape.setLocalPose(localPose);
                         shape.setSimulationFilterData(filterData);
+                        shape.setQueryFilterData(filterData);
                         shape.setContactOffset((float) Math.min(0.02, Math.min(collider.halfExtents().x(),
                                 Math.min(collider.halfExtents().y(), collider.halfExtents().z())) * 0.2));
                         if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach PhysX shape");
@@ -140,6 +141,7 @@ final class PhysXWorld implements PhysicsWorld {
                     if (shape == null || shape.getAddress() == 0) throw new IllegalStateException("Cannot create PhysX mesh shape");
                     try {
                         shape.setSimulationFilterData(filterData);
+                        shape.setQueryFilterData(filterData);
                         if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach PhysX mesh shape");
                         attached.add(shape.getAddress());
                         shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), collider.material()));
@@ -153,6 +155,7 @@ final class PhysXWorld implements PhysicsWorld {
                     if (shape == null || shape.getAddress() == 0) throw new IllegalStateException("Cannot create convex shape");
                     try {
                         shape.setSimulationFilterData(filterData);
+                        shape.setQueryFilterData(filterData);
                         if (!actor.attachShape(shape)) throw new IllegalStateException("Cannot attach convex shape");
                         attached.add(shape.getAddress());
                         shapes.put(shape.getAddress(), new ShapeOwner(handle, collider.part(), collider.material()));
@@ -335,7 +338,13 @@ final class PhysXWorld implements PhysicsWorld {
         ((PxRigidDynamic) body.actor()).setKinematicTarget(pose);
     }
 
-    @Override public Optional<RayHit> raycast(Vector3 start, Vector3 end) {
+    @Override public Optional<RayHit> raycast(Vector3 start,Vector3 end){return raycast(start,end,-1);}
+    @Override public void queryLayer(BodyHandle handle,int layerMask){
+        check();if(layerMask==0)throw new IllegalArgumentException("Query layer cannot be empty");
+        var body=body(handle);PxFilterData data=new PxFilterData(layerMask,0,0,0);
+        try{for(long address:body.shapes())PxShape.wrapPointer(address).setQueryFilterData(data);}finally{data.destroy();}
+    }
+    @Override public Optional<RayHit> raycast(Vector3 start, Vector3 end,int layerMask) {
         check();
         Vector3 delta = end.subtract(start);
         double distance = delta.length();
@@ -344,7 +353,10 @@ final class PhysXWorld implements PhysicsWorld {
         write(vector, local(start));
         local(end);
         write(direction, delta.scale(1 / distance));
+        // PhysX treats an all-zero query filter as "skip filtering", rather than an empty selection.
+        if(layerMask==0)return Optional.empty();
         rayResult.setHasBlock(false);
+        var mask=queryData.getData();mask.setWord0(layerMask);mask.setWord1(0);mask.setWord2(0);mask.setWord3(0);
         if (!scene.raycast(vector, direction, (float) distance, rayResult, hitFlags, queryData)
                 || rayResult.getNbAnyHits() == 0) return Optional.empty();
         PxRaycastHit hit = rayResult.getAnyHit(0);

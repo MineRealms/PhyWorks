@@ -39,6 +39,7 @@ public final class NativeGeometry {
     static native long createMesh(float[] vertices, int[] indices);
     static native long createBoxes(float[] bounds);
     static native void query(long handle, double[] rays, double[] output);
+    static native void raycast(long handle, double[] rays, double[] output);
     static native void project(long handle, double[] points, double[] output);
     static native void destroy(long handle);
     static native long createSolid(float[] vertices, int[] triangles);
