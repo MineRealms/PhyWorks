@@ -1,0 +1,1 @@
+{"enabled":true,"meshes":["Wood*"],"minDepositedEnergyJ":0.01,"maxRadiusM":0.04,"loads":{"collisionFracture":true,"collisionEnergyFraction":0.15,"blastCoupling":0.04},"fracture":{"anchored":true,"toughnessJm2":250,"minimumEnergyJ":0.02,"activationEnergyJ":0.05,"minVolumeM3":0.0000001,"maxPieces":8,"maxGeneration":5,"separationEnergyFraction":0.04}}

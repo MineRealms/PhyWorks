@@ -1,0 +1,1 @@
+{"enabled":true,"meshes":["Steel*"],"minDepositedEnergyJ":0.01,"maxRadiusM":0.05,"loads":{"collisionFracture":false,"blastCoupling":0.04},"fracture":{"anchored":false,"toughnessJm2":50000,"minimumEnergyJ":0.1,"activationEnergyJ":0.1,"minVolumeM3":0.00000001,"maxPieces":4,"maxGeneration":3,"separationEnergyFraction":0.02}}

@@ -1,9 +1,19 @@
 {
   "enabled": true,
+  "loads": {"collisionFracture": true, "collisionEnergyFraction": 0.15, "blastCoupling": 0.05},
   "meshes": ["Concrete*"],
   "entryScale": 1,
   "exitScale": 6,
   "maxRadiusM": 0.25,
+  "fracture": {
+    "anchored": true,
+    "toughnessJm2": 2500,
+    "minimumEnergyJ": 250,
+    "minVolumeM3": 0.000005,
+    "maxPieces": 12,
+    "maxGeneration": 5,
+    "separationEnergyFraction": 0.04
+  },
   "support": {
     "normal": [0, 1, 0],
     "offsetM": 0.65,

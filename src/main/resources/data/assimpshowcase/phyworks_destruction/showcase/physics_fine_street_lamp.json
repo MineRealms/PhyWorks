@@ -1,0 +1,1 @@
+{"enabled":true,"meshes":["Steel*","Glass*"],"maxRadiusM":0.12,"loads":{"collisionFracture":true,"collisionEnergyFraction":0.1,"blastCoupling":0.04},"fracture":{"anchored":true,"toughnessJm2":50000,"minimumEnergyJ":0.2,"activationEnergyJ":2,"minVolumeM3":0.0000001,"maxPieces":8,"maxGeneration":4,"separationEnergyFraction":0.03}}

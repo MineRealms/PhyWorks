@@ -1,1 +1,1 @@
-{"enabled":true,"meshes":["Glass*"],"entryScale":2,"exitScale":6,"maxRadiusM":0.2}
+{"enabled":true,"meshes":["Glass*"],"entryScale":2,"exitScale":6,"maxRadiusM":0.2,"loads":{"collisionFracture":true,"collisionEnergyFraction":0.15,"blastCoupling":0.05},"fracture":{"anchored":false,"toughnessJm2":100,"minimumEnergyJ":4,"minVolumeM3":0.0000001,"maxPieces":12,"maxGeneration":5,"separationEnergyFraction":0.04}}

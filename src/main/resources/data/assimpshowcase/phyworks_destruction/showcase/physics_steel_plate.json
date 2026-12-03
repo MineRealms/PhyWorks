@@ -1,1 +1,1 @@
-{"enabled":true,"meshes":["Steel*"],"entryScale":1,"exitScale":1,"maxRadiusM":0.08}
+{"enabled":true,"meshes":["Steel*"],"entryScale":1,"exitScale":1,"maxRadiusM":0.08,"loads":{"collisionFracture":true,"collisionEnergyFraction":0.15,"blastCoupling":0.05},"fracture":{"anchored":true,"toughnessJm2":25000,"minimumEnergyJ":1200,"minVolumeM3":0.000001,"maxPieces":6,"maxGeneration":3,"separationEnergyFraction":0.02}}

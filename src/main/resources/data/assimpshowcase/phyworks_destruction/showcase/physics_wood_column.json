@@ -4,6 +4,17 @@
   "entryScale": 1,
   "exitScale": 4,
   "maxRadiusM": 0.2,
+  "loads": {"collisionFracture": true, "collisionEnergyFraction": 0.15, "blastCoupling": 0.05},
+  "fracture": {
+    "anchored": true,
+    "toughnessJm2": 70,
+    "minimumEnergyJ": 30,
+    "activationEnergyJ": 50,
+    "minVolumeM3": 0.00001,
+    "maxPieces": 8,
+    "maxGeneration": 4,
+    "separationEnergyFraction": 0.08
+  },
   "support": {
     "normal": [0, 1, 0],
     "offsetM": 0.65,

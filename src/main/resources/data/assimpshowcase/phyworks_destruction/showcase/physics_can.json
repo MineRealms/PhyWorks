@@ -1,1 +1,17 @@
-{"enabled":true,"meshes":["Aluminum*"],"entryScale":1,"exitScale":4,"maxRadiusM":0.08}
+{
+  "enabled": true,
+  "meshes": ["Aluminum*"],
+  "entryScale": 1,
+  "exitScale": 4,
+  "maxRadiusM": 0.08,
+  "loads": {"collisionFracture": true, "collisionEnergyFraction": 0.15, "blastCoupling": 0.05},
+  "fracture": {
+    "anchored": false,
+    "toughnessJm2": 2500,
+    "minimumEnergyJ": 3,
+    "minVolumeM3": 0.0000002,
+    "maxPieces": 8,
+    "maxGeneration": 5,
+    "separationEnergyFraction": 0.08
+  }
+}
